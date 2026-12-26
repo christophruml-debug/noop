@@ -54,14 +54,39 @@ jobs:
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
           zip -qry NOOP-glucose.ipa Payload
 
+      # Publishing is its own job, so a failure there can be re-run without building again.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipa
+          path: NOOP-glucose.ipa
+
+    outputs:
+      ver: ${{ env.VER }}
+      build: ${{ env.BUILD }}
+
+  publish:
+    needs: ios
+    runs-on: ubuntu-latest
+    env:
+      VER: ${{ needs.ios.outputs.ver }}
+      BUILD: ${{ needs.ios.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipa
+
       - name: Publish release and AltStore source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="glucose-v${VER}"
+          # The tag sits on the default branch: GitHub refuses a workflow token that tags a commit
+          # whose workflow files differ from it. The notes carry the commit that was built.
           gh release create "$TAG" NOOP-glucose.ipa --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --prerelease --title "NOOP glucose ${VER} (${BUILD})" \
-            --notes "Own iOS build from the glucose branch."
+            --target "${{ github.event.repository.default_branch }}" --prerelease \
+            --title "NOOP glucose ${VER} (${BUILD})" \
+            --notes "Own iOS build from the glucose branch, commit ${GITHUB_SHA}."
           mkdir source-branch
           python3 Tools/fork_altstore_source.py \
             --template altstore-source.json --ipa NOOP-glucose.ipa \
