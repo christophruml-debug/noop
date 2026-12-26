@@ -57,6 +57,7 @@ struct AutomationsView: View {
             #if os(iOS)
             wristAlertsCard
             #endif
+            GlucoseCard()
             doubleTapCard
             hapticsCard
             wearCard

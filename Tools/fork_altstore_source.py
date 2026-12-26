@@ -33,7 +33,7 @@ def build_source(template, info, size, repo, tag, date):
         for key in ("bundleIdentifier", "developerName", "iconURL", "tintColor", "category")
     }
     app.update(
-        name="NOOP",
+        name="NOOP CR",
         subtitle="Own NOOP build with glucose features.",
         localizedDescription="Personal fork of NOOP. Not a medical device.",
         screenshotURLs=[],
@@ -52,7 +52,7 @@ def build_source(template, info, size, repo, tag, date):
         }],
     )
     return {
-        "name": "NOOP Glucose",
+        "name": "NOOP CR",
         "identifier": f"com.noopapp.noop.altstore.{owner.lower()}",
         "sourceURL": f"https://raw.githubusercontent.com/{repo}/altstore/altstore-source.json",
         "apps": [app],
