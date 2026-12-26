@@ -7,6 +7,7 @@ final class GlucoseService: ObservableObject {
     static let shared = GlucoseService()
 
     @Published private(set) var reading: GlucoseReading?
+    @Published private(set) var history: [GlucoseReading] = []
     @Published private(set) var problem: LinkUpError?
     @Published private(set) var isLoading = false
     @Published private(set) var signedInEmail: String?
@@ -14,6 +15,7 @@ final class GlucoseService: ObservableObject {
     private var client: LinkUpClient?
     private var lastAttempt: Date?
     private var failures = 0
+    private var lastHistory: Date?
 
     private init() {
         signedInEmail = GlucoseCredentialStore.credentials?.email
@@ -66,13 +68,25 @@ final class GlucoseService: ObservableObject {
             reading = value
             problem = nil
             failures = 0
+            history = GlucoseHistory.merge(history, [value], now: Date())
+            await refreshHistory(active)
         case .failure(let error):
             problem = error
             failures += 1
         }
     }
 
+    /// The curve changes slowly, so it is fetched less often. A failure leaves the current value alone.
+    private func refreshHistory(_ active: LinkUpClient) async {
+        if let lastHistory, Date().timeIntervalSince(lastHistory) < 5 * 60 { return }
+        lastHistory = Date()
+        guard let earlier = try? await active.history(), client === active else { return }
+        history = GlucoseHistory.merge(history, earlier, now: Date())
+    }
+
     private func reset() {
+        history = []
+        lastHistory = nil
         client = nil
         reading = nil
         problem = nil

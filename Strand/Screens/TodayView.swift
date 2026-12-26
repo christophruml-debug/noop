@@ -1492,6 +1492,8 @@ struct TodayView: View {
                 // and opens the in-exercise screen. Its own leaf owns the AppModel observation + per-second
                 // clock, so the live tick never re-renders TodayView.body.
                 ActiveWorkoutIndicatorSection(showStart: selectedDayOffset == 0)
+                // Fork only: the glucose value belongs to now, so past days do not show it.
+                if selectedDayOffset == 0 { GlucoseBanner() }
                 // The "still building" and "new here?" prompts are about getting today's scores going,
                 // so they stay anchored to today rather than reappearing on every navigated past day.
                 if selectedDayOffset == 0 && repo.today?.recovery == nil {

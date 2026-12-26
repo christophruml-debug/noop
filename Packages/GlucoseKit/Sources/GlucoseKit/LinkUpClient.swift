@@ -17,6 +17,7 @@ public actor LinkUpClient {
     private var version: String
     private var blockedUntil: Date?
     public private(set) var session: LinkUpSession?
+    private var patientId: String?
 
     public init(credentials: LinkUpCredentials,
                 transport: HTTPTransport,
@@ -42,7 +43,22 @@ public actor LinkUpClient {
         }
         let envelope: LinkUpResponses.Envelope<[LinkUpResponses.Connection]> = try decode(reply)
         guard let connections = envelope.data else { throw LinkUpError.unexpected(status: envelope.status ?? reply.http) }
-        return try LinkUpResponses.reading(from: connections)
+        guard let connection = connections.first else { throw LinkUpError.noConnection }
+        patientId = connection.patientId
+        guard let reading = LinkUpResponses.reading(from: connection.glucoseMeasurement) else {
+            throw LinkUpError.noReading
+        }
+        return reading
+    }
+
+    /// Earlier values of the person last read by `latestReading()`. Empty before that.
+    public func history() async throws -> [GlucoseReading] {
+        // The id becomes part of the request path, so only the characters of a UUID pass.
+        guard let id = patientId, !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }),
+              let active = session else { return [] }
+        let reply = try await get("/llu/connections/\(id)/graph", session: active)
+        let envelope: LinkUpResponses.Envelope<LinkUpResponses.Graph> = try decode(reply)
+        return (envelope.data?.graphData ?? []).compactMap { LinkUpResponses.reading(from: $0) }
     }
 
     // MARK: - Sign in

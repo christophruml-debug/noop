@@ -27,6 +27,37 @@ public struct GlucoseReading: Codable, Equatable, Sendable {
     }
 }
 
+/// Where a value sits relative to the fixed limits of this build, in mg/dL.
+public enum GlucoseLevel: Equatable, Sendable {
+    case low, preWarning, inRange, high
+
+    public static let lowBelow = 65
+    public static let preWarningUpTo = 80
+    public static let highAbove = 180
+
+    public init(milligramsPerDeciliter value: Int) {
+        if value < Self.lowBelow { self = .low }
+        else if value <= Self.preWarningUpTo { self = .preWarning }
+        else if value > Self.highAbove { self = .high }
+        else { self = .inRange }
+    }
+}
+
+/// The recent values drawn as a curve.
+public enum GlucoseHistory {
+    public static let span: TimeInterval = 3 * 3600
+
+    /// Joins two lists by measurement time, oldest first, keeping only the last `span`.
+    public static func merge(_ old: [GlucoseReading], _ new: [GlucoseReading], now: Date) -> [GlucoseReading] {
+        var byTime: [Date: GlucoseReading] = [:]
+        for reading in old + new { byTime[reading.measuredAt] = reading }
+        let earliest = now.addingTimeInterval(-span)
+        return byTime.values
+            .filter { $0.measuredAt >= earliest }
+            .sorted { $0.measuredAt < $1.measuredAt }
+    }
+}
+
 public struct LinkUpCredentials: Codable, Equatable, Sendable {
     public let email: String
     public let password: String

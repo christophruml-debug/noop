@@ -1,6 +1,15 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Outdated": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Outdated"}}, "de": {"stringUnit": {"state": "translated", "value": "Veraltet"}}}},
+    "Below 65": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Below 65"}}, "de": {"stringUnit": {"state": "translated", "value": "Unter 65"}}}},
+    "Early warning": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Early warning"}}, "de": {"stringUnit": {"state": "translated", "value": "Vorwarnung"}}}},
+    "In range": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "In range"}}, "de": {"stringUnit": {"state": "translated", "value": "Im Bereich"}}}},
+    "%lld min ago · %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%lld min ago · %@"}}, "de": {"stringUnit": {"state": "translated", "value": "vor %1$lld Min. · %2$@"}}}},
+    "nothing new for %lld min": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "nothing new for %lld min"}}, "de": {"stringUnit": {"state": "translated", "value": "seit %lld Min. nichts"}}}},
+    "Curve of the last 3 hours": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Curve of the last 3 hours"}}, "de": {"stringUnit": {"state": "translated", "value": "Verlauf der letzten 3 Stunden"}}}},
+    "3 h ago": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "3 h ago"}}, "de": {"stringUnit": {"state": "translated", "value": "vor 3 Std."}}}},
+    "80 early warning": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "80 early warning"}}, "de": {"stringUnit": {"state": "translated", "value": "80 Vorwarnung"}}}},
     "Glucose": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Glucose"}}, "de": {"stringUnit": {"state": "translated", "value": "Blutzucker"}}}},
     "For comfort only. Keep the alarms in the Libre app switched on and never dose by this value.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "For comfort only. Keep the alarms in the Libre app switched on and never dose by this value."}}, "de": {"stringUnit": {"state": "translated", "value": "Nur für den Komfort. Lass die Alarme der Libre-App eingeschaltet und dosiere nie nach diesem Wert."}}}},
     "Sign in with your LibreLinkUp account. The data stays in the iPhone's Keychain and goes only to Abbott.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sign in with your LibreLinkUp account. The data stays in the iPhone's Keychain and goes only to Abbott."}}, "de": {"stringUnit": {"state": "translated", "value": "Melde dich mit deinem LibreLinkUp-Konto an. Die Daten bleiben im Schlüsselbund des iPhones und gehen nur an Abbott."}}}},

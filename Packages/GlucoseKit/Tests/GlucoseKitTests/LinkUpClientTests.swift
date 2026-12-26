@@ -131,6 +131,40 @@ final class LinkUpClientTests: XCTestCase {
         XCTAssertNil(seconds("15.01.2027 12:00"))
     }
 
+    func testHistoryReadsTheGraphOfTheSamePerson() async throws {
+        let current = Answer(body: #"{"status":0,"data":[{"patientId":"ab-12","glucoseMeasurement":{"FactoryTimestamp":"1/15/2027 7:59:00 AM","ValueInMgPerDl":104}}]}"#)
+        let graph = Answer(body: #"{"status":0,"data":{"graphData":[{"FactoryTimestamp":"1/15/2027 7:44:00 AM","ValueInMgPerDl":99},{"ValueInMgPerDl":1}]}}"#)
+        let transport = FakeTransport([login, current, graph])
+        let subject = client(transport)
+        _ = try await subject.latestReading()
+        let history = try await subject.history()
+        XCTAssertEqual(history.map(\.milligramsPerDeciliter), [99])
+        XCTAssertEqual(transport.requests.last?.url?.path, "/llu/connections/ab-12/graph")
+    }
+
+    func testHistoryIgnoresAnIdThatCouldChangeThePath() async throws {
+        let current = Answer(body: #"{"status":0,"data":[{"patientId":"../x","glucoseMeasurement":{"FactoryTimestamp":"1/15/2027 7:59:00 AM","ValueInMgPerDl":104}}]}"#)
+        let transport = FakeTransport([login, current])
+        let subject = client(transport)
+        _ = try await subject.latestReading()
+        let history = try await subject.history()
+        XCTAssertTrue(history.isEmpty)
+        XCTAssertEqual(transport.requests.count, 2)
+    }
+
+    func testLevelsAtTheirLimits() {
+        let values = [64, 65, 80, 81, 180, 181].map { GlucoseLevel(milligramsPerDeciliter: $0) }
+        XCTAssertEqual(values, [.low, .preWarning, .preWarning, .inRange, .inRange, .high])
+    }
+
+    func testHistoryKeepsThreeHoursOnceEach() {
+        func at(_ minutesAgo: Double) -> GlucoseReading {
+            GlucoseReading(milligramsPerDeciliter: 100, trend: nil, measuredAt: now.addingTimeInterval(-minutesAgo * 60))
+        }
+        let merged = GlucoseHistory.merge([at(200), at(20)], [at(20), at(1)], now: now)
+        XCTAssertEqual(merged, [at(20), at(1)])
+    }
+
     func testPollPolicy() {
         XCTAssertEqual(PollPolicy.nextAttempt(after: now, failures: 0, error: nil), now.addingTimeInterval(60))
         XCTAssertEqual(PollPolicy.nextAttempt(after: now, failures: 2, error: .offline), now.addingTimeInterval(240))

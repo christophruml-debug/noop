@@ -27,8 +27,11 @@ enum LinkUpResponses {
             let ValueInMgPerDl: Double?
             let TrendArrow: Int?
         }
+        let patientId: String?
         let glucoseMeasurement: Measurement?
     }
+
+    struct Graph: Decodable { let graphData: [Connection.Measurement]? }
 
     /// `FactoryTimestamp` is UTC, e.g. "12/26/2026 4:05:33 PM". The local `Timestamp` field is ignored
     /// because it carries no zone and repeats an hour when summer time ends.
@@ -40,13 +43,12 @@ enum LinkUpResponses {
         return formatter.date(from: text)
     }
 
-    static func reading(from connections: [Connection]) throws -> GlucoseReading {
-        guard let connection = connections.first else { throw LinkUpError.noConnection }
-        guard let m = connection.glucoseMeasurement,
+    static func reading(from measurement: Connection.Measurement?) -> GlucoseReading? {
+        guard let m = measurement,
               let value = m.ValueInMgPerDl, value > 0, value < 1000,
               let stamp = m.FactoryTimestamp,
               let measuredAt = date(fromFactoryTimestamp: stamp)
-        else { throw LinkUpError.noReading }
+        else { return nil }
         return GlucoseReading(milligramsPerDeciliter: Int(value.rounded()),
                               trend: m.TrendArrow.flatMap(GlucoseTrend.init(rawValue:)),
                               measuredAt: measuredAt)
