@@ -1,0 +1,76 @@
+# Fork only: build the iOS app from the `glucose` branch and publish it to this fork's own
+# AltStore source. No secrets; the IPA is unsigned and AltStore re-signs it on the phone.
+name: Glucose iOS build
+
+on:
+  push:
+    branches: [glucose]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: glucose-ios
+  cancel-in-progress: false
+
+jobs:
+  ios:
+    # iOS 26 SDK (glassEffect) needs Xcode 26.
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Raise version and build number
+        run: |
+          VER="12.0.${GITHUB_RUN_NUMBER}"
+          BUILD=$((435 + GITHUB_RUN_NUMBER))
+          sed -i '' -E "s/MARKETING_VERSION: \"[^\"]+\"/MARKETING_VERSION: \"$VER\"/" project.yml
+          sed -i '' -E "s/CURRENT_PROJECT_VERSION: \"[0-9]+\"/CURRENT_PROJECT_VERSION: \"$BUILD\"/" project.yml
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build NOOPiOS for device (unsigned, Release)
+        run: >-
+          xcodebuild -scheme NOOPiOS -configuration Release -destination 'generic/platform=iOS'
+          -derivedDataPath build/dd
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          build
+
+      - name: Package sideload IPA
+        run: |
+          APP=$(find build/dd/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP" || { echo ".app not found"; exit 1; }
+          rm -rf "$APP/Watch"
+          Tools/prepare-ios-sideload-app.sh "$APP"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry NOOP-glucose.ipa Payload
+
+      - name: Publish release and AltStore source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="glucose-v${VER}"
+          gh release create "$TAG" NOOP-glucose.ipa --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title "NOOP glucose ${VER} (${BUILD})" \
+            --notes "Own iOS build from the glucose branch."
+          mkdir source-branch
+          python3 Tools/fork_altstore_source.py \
+            --template altstore-source.json --ipa NOOP-glucose.ipa \
+            --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --out source-branch/altstore-source.json
+          cd source-branch
+          git init -q -b altstore
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add altstore-source.json
+          git commit -qm "AltStore source ${VER} (${BUILD})"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" altstore
+          echo "AltStore source: https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/altstore/altstore-source.json" >> "$GITHUB_STEP_SUMMARY"
