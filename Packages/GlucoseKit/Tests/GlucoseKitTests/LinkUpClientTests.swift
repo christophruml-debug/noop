@@ -166,10 +166,46 @@ final class LinkUpClientTests: XCTestCase {
     }
 
     func testPollPolicy() {
-        XCTAssertEqual(PollPolicy.nextAttempt(after: now, failures: 0, error: nil), now.addingTimeInterval(60))
-        XCTAssertEqual(PollPolicy.nextAttempt(after: now, failures: 2, error: .offline), now.addingTimeInterval(240))
-        XCTAssertEqual(PollPolicy.nextAttempt(after: now, failures: 50, error: .offline), now.addingTimeInterval(900))
-        XCTAssertNil(PollPolicy.nextAttempt(after: now, failures: 1, error: .badCredentials))
-        XCTAssertNil(PollPolicy.nextAttempt(after: now, failures: 1, error: .termsRequired))
+        func pause(_ failures: Int, _ error: LinkUpError?) -> TimeInterval? {
+            PollPolicy.nextAttempt(after: now, failures: failures, error: error)?.timeIntervalSince(now)
+        }
+        XCTAssertEqual(pause(0, nil), 60)
+        XCTAssertEqual(pause(1, .offline), 120)
+        XCTAssertEqual(pause(50, .offline), 120)
+        XCTAssertEqual(pause(50, .timedOut), 120)
+        XCTAssertEqual(pause(2, .noReading), 240)
+        XCTAssertEqual(pause(50, .unexpected(status: 503)), 300)
+        XCTAssertNil(pause(1, .badCredentials))
+        XCTAssertNil(pause(1, .termsRequired))
+        // Repeated rate limits back off too, and the server's own time always wins when it is later.
+        XCTAssertEqual(pause(1, .rateLimited(until: now.addingTimeInterval(60))), 120)
+        XCTAssertEqual(pause(1, .rateLimited(until: now.addingTimeInterval(900))), 900)
+    }
+
+    func testIsDue() {
+        XCTAssertTrue(PollPolicy.isDue(at: now, after: nil, failures: 0, error: nil))
+        XCTAssertFalse(PollPolicy.isDue(at: now, after: now.addingTimeInterval(-59), failures: 0, error: nil))
+        XCTAssertTrue(PollPolicy.isDue(at: now, after: now.addingTimeInterval(-60), failures: 0, error: nil))
+        XCTAssertFalse(PollPolicy.isDue(at: now, after: now.addingTimeInterval(-9999), failures: 1, error: .badCredentials))
+        // The clock was set back by an hour.
+        XCTAssertTrue(PollPolicy.isDue(at: now, after: now.addingTimeInterval(3600), failures: 0, error: nil))
+    }
+
+    func testARequestThatNeverEndsIsCutOff() async {
+        struct Hanging: HTTPTransport {
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+                throw URLError(.timedOut)
+            }
+        }
+        let subject = LinkUpClient(credentials: .init(email: "test@example.com", password: "invented"), transport: Hanging())
+        let started = Date()
+        do {
+            _ = try await subject.latestReading(within: 0.05)
+            XCTFail("expected a timeout")
+        } catch {
+            XCTAssertEqual(error as? LinkUpError, .timedOut)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
     }
 }

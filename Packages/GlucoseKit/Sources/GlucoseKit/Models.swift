@@ -92,6 +92,22 @@ public enum LinkUpError: Error, Equatable, Sendable {
     case noConnection
     case noReading
     case offline
+    case timedOut
     case versionRejected
     case unexpected(status: Int)
+
+    /// For the local log.
+    public var logName: String {
+        switch self {
+        case .badCredentials: return "badCredentials"
+        case .termsRequired: return "termsRequired"
+        case .rateLimited: return "rateLimited"
+        case .noConnection: return "noConnection"
+        case .noReading: return "noReading"
+        case .offline: return "offline"
+        case .timedOut: return "timedOut"
+        case .versionRejected: return "versionRejected"
+        case .unexpected(let status): return "unexpected \(status)"
+        }
+    }
 }

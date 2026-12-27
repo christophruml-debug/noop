@@ -437,6 +437,9 @@ final class AppModel: ObservableObject {
 
         AppModel.shared = self   // publish for App Intents (Shortcuts) , see the static above (#42)
 
+        // Fork only: before the seed below, so its reconcile already knows the glucose window.
+        GlucoseService.shared.attach(ble: ble, live: live)
+
         // Seed the BLE client with the persisted "Continuous HRV capture" intent so `wantsRealtime`
         // reflects it from launch , the reconciler then arms the dense stream as soon as the strap bonds
         // (and the bond sink above re-applies it on every reconnect).
