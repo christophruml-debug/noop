@@ -1,0 +1,21 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Active insulin": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Active insulin"}}, "de": {"stringUnit": {"state": "translated", "value": "Aktives Insulin"}}}},
+    "Active insulin %@ U": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Active insulin %@ U"}}, "de": {"stringUnit": {"state": "translated", "value": "Aktives Insulin %@ E"}}}},
+    "Active": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Active"}}, "de": {"stringUnit": {"state": "translated", "value": "Aktiv"}}}},
+    "%@ U": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ U"}}, "de": {"stringUnit": {"state": "translated", "value": "%@ E"}}}},
+    "%@ %@ U": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ %@ U"}}, "de": {"stringUnit": {"state": "translated", "value": "%1$@ %2$@ E"}}}},
+    "%@ U %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "%@ U %@"}}, "de": {"stringUnit": {"state": "translated", "value": "%1$@ E %2$@"}}}},
+    "entered at %@": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "entered at %@"}}, "de": {"stringUnit": {"state": "translated", "value": "eingetragen um %@"}}}},
+    "Take back": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Take back"}}, "de": {"stringUnit": {"state": "translated", "value": "Zurücknehmen"}}}},
+    "Done": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Done"}}, "de": {"stringUnit": {"state": "translated", "value": "Fertig"}}}},
+    "Enter": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Enter"}}, "de": {"stringUnit": {"state": "translated", "value": "Eintragen"}}}},
+    "Fewer units": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Fewer units"}}, "de": {"stringUnit": {"state": "translated", "value": "Weniger Einheiten"}}}},
+    "More units": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "More units"}}, "de": {"stringUnit": {"state": "translated", "value": "Mehr Einheiten"}}}},
+    "Open NOOP to enter insulin.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Open NOOP to enter insulin."}}, "de": {"stringUnit": {"state": "translated", "value": "Öffne NOOP, um Insulin einzutragen."}}}},
+    "Insulin": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Insulin"}}, "de": {"stringUnit": {"state": "translated", "value": "Insulin"}}}},
+    "Shows the active insulin. On the Home Screen a dose can be entered directly.": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Shows the active insulin. On the Home Screen a dose can be entered directly."}}, "de": {"stringUnit": {"state": "translated", "value": "Zeigt das aktive Insulin. Am Home-Bildschirm kannst du eine Dosis direkt eintragen."}}}}
+  },
+  "version": "1.0"
+}

@@ -266,6 +266,12 @@ struct RootTabView: View {
         }
         .onChange(of: homeScreenQuickActionsEnabled) { _, _ in
             presentPendingHomeScreenQuickActionIfPossible()
+            presentInsulinEntryIfRequested()
+        }
+        // Fork only: a tap on the insulin widget. The publisher sends its current value first, which
+        // covers a cold launch.
+        .onReceive(InsulinService.shared.$entryRequested) { requested in
+            if requested { DispatchQueue.main.async { presentInsulinEntryIfRequested() } }
         }
         // The running gym session, reachable from ANY tab. It sits above the tab bar rather than
         // inside the Lift Log screen, because a workout outlives whichever screen you wandered to —
@@ -362,6 +368,16 @@ struct RootTabView: View {
     /// Calm-easing curve (cubic-bezier(0.22,1,0.36,1)) at the README sheet-present duration.
     private static let sheetEase = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.42)
 
+    private func presentInsulinEntryIfRequested() {
+        guard homeScreenQuickActionsEnabled, InsulinService.shared.entryRequested else { return }
+        InsulinService.shared.entryRequested = false
+        withAnimation(Self.sheetEase) {
+            showDevices = false
+            routedPillar = nil
+            quickAction = .insulin
+        }
+    }
+
     // MARK: - Quick-action sheet
 
     /// Routes a chosen quick action to the existing screen, or shows the action menu itself.
@@ -377,7 +393,7 @@ struct RootTabView: View {
                     withAnimation(Self.sheetEase) { quickAction = picked }
                 }
             }
-            .presentationDetents([.height(344)])
+            .presentationDetents([.height(410)])
             .presentationDragIndicator(.hidden)
         case .live:
             quickScreen(LiveView())
@@ -387,6 +403,8 @@ struct RootTabView: View {
             quickScreen(InsightsView())
         case .breathe:
             quickScreen(BreathingView())
+        case .insulin:
+            InsulinSheet()
         }
     }
 
@@ -690,7 +708,7 @@ private struct MoreRow: View {
 /// The destinations the centre FAB can present. `.menu` is the action sheet itself; the rest
 /// route to existing screens. `Identifiable` so it drives `.sheet(item:)`.
 private enum QuickAction: Int, Identifiable {
-    case menu, live, workout, journal, breathe
+    case menu, live, workout, journal, breathe, insulin
     var id: Int { rawValue }
 }
 
@@ -722,6 +740,7 @@ private struct QuickActionSheet: View {
                 row("Start workout", icon: "figure.run", tint: StrandPalette.effortColor) { onPick(.workout) }
                 row("Log journal", icon: "square.and.pencil", tint: StrandPalette.accent) { onPick(.journal) }
                 row("Breathe", icon: "wind", tint: StrandPalette.restColor) { onPick(.breathe) }
+                row("Enter insulin", icon: "syringe", tint: StrandPalette.metricPurple) { onPick(.insulin) }
             }
             .padding(.horizontal, 16)
 

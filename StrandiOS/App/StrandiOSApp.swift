@@ -321,6 +321,8 @@ struct StrandiOSApp: App {
                 .onOpenURL { url in
                     if url.host == "import-health" {
                         model.handleHealthImportURL(url)
+                    } else if url.host == InsulinShared.link.host {
+                        InsulinService.shared.entryRequested = true
                     }
                 }
                 .alert("Import Apple Health data?", isPresented: healthImportAlertPresented) {

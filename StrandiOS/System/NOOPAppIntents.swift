@@ -1,6 +1,7 @@
 #if os(iOS)
 import Foundation
 import AppIntents
+import GlucoseKit
 
 /// Queue of actions requested by an App Intent while the app may be suspended. Intents can't reach
 /// into the running `AppModel` directly (BLE only lives in the foreground app), so they enqueue here
@@ -125,6 +126,51 @@ struct AskCoachIntent: AppIntent {
     }
 }
 
+/// Fork only: enter an insulin dose by Siri, a shortcut or the Action button. It repeats the amount and
+/// waits for a yes, because a misheard number would falsify the active insulin.
+struct EnterInsulinIntent: AppIntent {
+    static var title: LocalizedStringResource = "Enter insulin"
+    static var description = IntentDescription("Note down an insulin dose as injected now.")
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
+
+    @Parameter(title: "Insulin", default: .bolus)
+    var kind: InsulinKindOption
+
+    @Parameter(title: "Units")
+    var units: Double
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        guard InsulinLog.unitRange.contains(units) else {
+            throw $units.needsValueError("How many units?")
+        }
+        let amount = InsulinText.entered(units), name = kind.kind.name
+        try await requestConfirmation(result: .result(dialog: "Enter \(amount) U \(name)?"))
+        guard let store = InsulinShared.store else {
+            return .result(dialog: "The insulin could not be saved.")
+        }
+        let dose = InsulinDose(kind: kind.kind, units: units, at: Date())
+        do {
+            try store.update { $0.save(dose) }
+        } catch {
+            return .result(dialog: "The insulin could not be saved.")
+        }
+        InsulinShared.reloadWidget()
+        return .result(dialog: "\(amount) U \(name) entered.")
+    }
+}
+
+enum InsulinKindOption: String, AppEnum {
+    case bolus, basal
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Insulin"
+    static var caseDisplayRepresentations: [InsulinKindOption: DisplayRepresentation] = [
+        .bolus: "Lyumjev",
+        .basal: "Tresiba",
+    ]
+
+    var kind: InsulinKind { self == .bolus ? .bolus : .basal }
+}
+
 /// Surfaces NOOP's intents to Siri, Spotlight, and the Shortcuts gallery without any user setup.
 struct NOOPShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
@@ -153,6 +199,10 @@ struct NOOPShortcuts: AppShortcutsProvider {
                     ],
                     shortTitle: "Ask Coach",
                     systemImageName: "sparkles")
+        AppShortcut(intent: EnterInsulinIntent(),
+                    phrases: ["Enter insulin in \(.applicationName)"],
+                    shortTitle: "Enter insulin",
+                    systemImageName: "syringe")
     }
 }
 #endif

@@ -412,6 +412,8 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
     dependencies:
       - package: StrandDesign
+      # Fork only: the insulin log and its curve.
+      - package: GlucoseKit
 
   # ---------------------------------------------------------------------------
   # watchOS app (M3 — Apple-only). The iPhone is the brain: M1 computes Charge/
