@@ -19,10 +19,12 @@ concurrency:
 
 jobs:
   ios:
-    # iOS 26 SDK (glassEffect) needs Xcode 26. Intel runner: the arm64 pool was not handing out
-    # runners, and the unsigned device build is arm64 either way.
-    runs-on: macos-26-intel
+    # The macos-26 pools, arm64 and Intel, repeatedly handed out no runner. macos-15 does, and it carries
+    # Xcode 26 as well, which the iOS 26 SDK (glassEffect) needs; its default is an older one.
+    runs-on: macos-15
     timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
 
