@@ -1,9 +1,12 @@
 # Fork only: build the iOS app from the `glucose` branch and publish it to this fork's own
 # AltStore source. No secrets; the IPA is unsigned and AltStore re-signs it on the phone.
+# A pull request to `glucose` is built the same way but publishes nothing.
 name: Glucose iOS build
 
 on:
   push:
+    branches: [glucose]
+  pull_request:
     branches: [glucose]
   workflow_dispatch:
 
@@ -11,7 +14,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: glucose-ios
+  group: glucose-ios-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -22,6 +25,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
+
+      - name: Test GlucoseKit
+        run: swift test --package-path Packages/GlucoseKit
 
       - name: Raise version and build number
         run: |
@@ -66,6 +72,7 @@ jobs:
 
   publish:
     needs: ios
+    if: github.ref == 'refs/heads/glucose'
     runs-on: ubuntu-latest
     env:
       VER: ${{ needs.ios.outputs.ver }}

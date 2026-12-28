@@ -28,10 +28,9 @@ struct GlucoseCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        // Background polling is a later stage; for now the value updates while the card is on screen.
         .task {
             while !Task.isCancelled {
-                await glucose.refresh()
+                await glucose.refresh(.screen)
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
         }
@@ -81,14 +80,77 @@ struct GlucoseCard: View {
             }
             Text(account).font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
             HStack {
-                Button("Test connection") { Task { await glucose.refresh(force: true) } }
+                Button("Test connection") { Task { await glucose.refresh(.manual) } }
                     .buttonStyle(.bordered).tint(StrandPalette.accent)
                     .disabled(glucose.isLoading)
                 Spacer()
                 Button("Sign out", role: .destructive) { glucose.signOut() }
                     .buttonStyle(.bordered)
             }
+            Divider()
+            backgroundSettings
         }
+    }
+
+    @ViewBuilder
+    private var backgroundSettings: some View {
+        Toggle("Also fetch while the iPhone is locked",
+               isOn: Binding(get: { glucose.schedule.enabled }, set: { glucose.setBackground($0) }))
+            .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).tint(StrandPalette.accent)
+        Text("From 10 pm to 7 am about once a minute, otherwise after each strap sync. The strap uses more battery at night.")
+            .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+            .fixedSize(horizontal: false, vertical: true)
+        if glucose.schedule.enabled {
+            Toggle("Once a minute all day",
+                   isOn: Binding(get: { glucose.schedule.allDay }, set: { glucose.setAllDay($0) }))
+                .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).tint(StrandPalette.accent)
+            nights
+        }
+    }
+
+    @ViewBuilder
+    private var nights: some View {
+        let recent = glucose.recentNights()
+        if recent.isEmpty {
+            Text("The first night shows here how reliably it worked.")
+                .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+        } else {
+            Text("Fetching at night").strandOverline()
+            ForEach(recent, id: \.start) { night in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("Night of \(night.start.formatted(.dateTime.day().month()))")
+                            .foregroundStyle(StrandPalette.textPrimary)
+                        Spacer()
+                        Text(verbatim: "\(Int((night.share * 100).rounded(.down))) %")
+                            .foregroundStyle(night.meetsGoal ? StrandPalette.statusPositive
+                                             : night.isComplete ? StrandPalette.statusWarning : StrandPalette.textSecondary)
+                    }
+                    .font(StrandFont.subhead)
+                    Text(detail(of: night))
+                        .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            Text("Goal: 95 percent and no gap over 10 minutes, three nights in a row.")
+                .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            // Times and error names only, no glucose values and nothing about the account.
+            ShareLink(item: glucose.log.url) { Text("Share log") }
+                .font(StrandFont.subhead).tint(StrandPalette.accent)
+        }
+    }
+
+    private func detail(of night: PollNight) -> String {
+        var parts = [String(localized: "longest gap \(Int((night.longestGap / 60).rounded(.up))) min"),
+                     String(localized: "strap disconnects: \(night.disconnects)")]
+        if let used = night.batteryUsed {
+            let percent = "\(used) %"
+            parts.append(String(localized: "strap battery −\(percent)"))
+        }
+        if !night.isComplete { parts.append(String(localized: "not a full night")) }
+        return parts.joined(separator: " · ")
     }
 
     private func value(_ reading: GlucoseReading, now: Date) -> some View {
@@ -126,6 +188,8 @@ struct GlucoseCard: View {
             return String(localized: "No current value. Check that the Libre app is receiving the sensor.")
         case .offline:
             return String(localized: "No connection to LibreLinkUp.")
+        case .timedOut:
+            return String(localized: "LibreLinkUp did not answer in time.")
         case .versionRejected:
             return String(localized: "LibreLinkUp rejects this app version.")
         case .unexpected(let status):

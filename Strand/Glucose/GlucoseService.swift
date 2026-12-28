@@ -1,25 +1,118 @@
 import Foundation
+import Combine
 import GlucoseKit
+#if os(iOS)
+import UIKit
+#endif
 
-/// Holds the newest glucose value for the screen. Requests run one at a time.
+/// Holds the newest glucose value and fetches the next one. Requests run one at a time.
 @MainActor
 final class GlucoseService: ObservableObject {
     static let shared = GlucoseService()
+
+    private static let backgroundKey = "glucose.background"
+    private static let allDayKey = "glucose.allDay"
+    /// For all requests of one attempt together. iOS grants about 30 seconds in the background.
+    private static let timeLimit: TimeInterval = 15
 
     @Published private(set) var reading: GlucoseReading?
     @Published private(set) var history: [GlucoseReading] = []
     @Published private(set) var problem: LinkUpError?
     @Published private(set) var isLoading = false
     @Published private(set) var signedInEmail: String?
+    @Published private(set) var schedule: PollSchedule
+
+    let log: PollLog
 
     private var client: LinkUpClient?
+    /// The client whose request is under way. Signing out clears it, so a new account never waits for the old one.
+    private var running: LinkUpClient?
+    private var savedSession: LinkUpSession?
     private var lastAttempt: Date?
     private var failures = 0
     private var lastHistory: Date?
 
+    private weak var ble: BLEManager?
+    private weak var live: LiveState?
+    private var cancellables: Set<AnyCancellable> = []
+
     private init() {
+        let defaults = UserDefaults.standard
+        schedule = PollSchedule(enabled: defaults.object(forKey: Self.backgroundKey) as? Bool ?? true,
+                                allDay: defaults.bool(forKey: Self.allDayKey))
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        log = PollLog(url: folder.appendingPathComponent("Glucose/poll-log.jsonl"))
         signedInEmail = GlucoseCredentialStore.credentials?.email
     }
+
+    // MARK: - Strap
+
+    /// Lets the strap set the pace: while its stream is open, iOS keeps waking the app for each packet.
+    func attach(ble: BLEManager, live: LiveState) {
+        self.ble = ble
+        self.live = live
+        cancellables = []
+        ble.glucoseWantsStream = { [weak self] in self?.wantsStream ?? false }
+        // Every packet, not `live.$heartRate`: that one stays silent while the pulse does not change.
+        ble.onStrapData = { [weak self] in self?.trigger(.strapData) }
+        live.$lastSyncedAt.dropFirst().compactMap { $0 }.removeDuplicates()
+            .sink { [weak self] _ in self?.trigger(.sync) }
+            .store(in: &cancellables)
+        live.$connected.dropFirst().removeDuplicates()
+            .sink { [weak self] connected in
+                guard let self, self.signedInEmail != nil, self.schedule.enabled else { return }
+                self.log.append(PollLogEntry(at: Date(), event: connected ? .strapConnected : .strapDisconnected))
+            }
+            .store(in: &cancellables)
+        #if os(iOS)
+        // iOS can start the app after a reboot before the first unlock, when the Keychain is still closed.
+        NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)
+            .sink { [weak self] _ in
+                guard let self, self.signedInEmail == nil else { return }
+                self.signedInEmail = GlucoseCredentialStore.credentials?.email
+                self.ble?.reevaluateBackgroundStream()
+            }
+            .store(in: &cancellables)
+        #endif
+    }
+
+    private var wantsStream: Bool {
+        signedInEmail != nil && schedule.wantsStream(at: Date(), calendar: .current)
+    }
+
+    /// Called for every packet of the strap, so the cheap checks come first.
+    private func trigger(_ cause: PollTrigger) {
+        guard signedInEmail != nil, running == nil, isDue,
+              schedule.allows(cause, at: Date(), calendar: .current) else { return }
+        Task { await refresh(cause) }
+    }
+
+    private var isDue: Bool {
+        PollPolicy.isDue(at: Date(), after: lastAttempt, failures: failures, error: problem)
+    }
+
+    // MARK: - Settings
+
+    func setBackground(_ on: Bool) {
+        // A new measurement: nights while it was off would otherwise look like failed ones.
+        if on, !schedule.enabled { log.clear() }
+        schedule.enabled = on
+        UserDefaults.standard.set(on, forKey: Self.backgroundKey)
+        ble?.reevaluateBackgroundStream()
+    }
+
+    func setAllDay(_ on: Bool) {
+        schedule.allDay = on
+        UserDefaults.standard.set(on, forKey: Self.allDayKey)
+        ble?.reevaluateBackgroundStream()
+    }
+
+    func recentNights() -> [PollNight] {
+        PollNight.recent(3, in: log.entries, now: Date(), calendar: .current)
+    }
+
+    // MARK: - Account
 
     /// Returns false when the Keychain refused to store the data.
     func signIn(email: String, password: String) async -> Bool {
@@ -29,7 +122,8 @@ final class GlucoseService: ObservableObject {
         guard GlucoseCredentialStore.save(credentials) else { return false }
         reset()
         signedInEmail = credentials.email
-        await refresh(force: true)
+        ble?.reevaluateBackgroundStream()
+        await refresh(.manual)
         return true
     }
 
@@ -37,60 +131,121 @@ final class GlucoseService: ObservableObject {
         GlucoseCredentialStore.clear()
         reset()
         signedInEmail = nil
-    }
-
-    /// `force` is the person pressing the button; it skips the pause but not a server rate limit.
-    func refresh(force: Bool = false) async {
-        guard !isLoading, let credentials = GlucoseCredentialStore.credentials else { return }
-        if !force, let lastAttempt {
-            guard let next = PollPolicy.nextAttempt(after: lastAttempt, failures: failures, error: problem),
-                  next <= Date() else { return }
-        }
-        let active = client ?? LinkUpClient(credentials: credentials,
-                                            transport: URLSessionTransport(),
-                                            session: GlucoseCredentialStore.session)
-        client = active
-        isLoading = true
-        lastAttempt = Date()
-        defer { isLoading = false }
-        let result: Result<GlucoseReading, LinkUpError>
-        do {
-            result = .success(try await active.latestReading())
-        } catch {
-            result = .failure(error as? LinkUpError ?? .offline)
-        }
-        let session = await active.session
-        // Signed out or switched accounts while the request ran: drop the answer.
-        guard client === active else { return }
-        GlucoseCredentialStore.save(session: session)
-        switch result {
-        case .success(let value):
-            reading = value
-            problem = nil
-            failures = 0
-            history = GlucoseHistory.merge(history, [value], now: Date())
-            await refreshHistory(active)
-        case .failure(let error):
-            problem = error
-            failures += 1
-        }
-    }
-
-    /// The curve changes slowly, so it is fetched less often. A failure leaves the current value alone.
-    private func refreshHistory(_ active: LinkUpClient) async {
-        if let lastHistory, Date().timeIntervalSince(lastHistory) < 5 * 60 { return }
-        lastHistory = Date()
-        guard let earlier = try? await active.history(), client === active else { return }
-        history = GlucoseHistory.merge(history, earlier, now: Date())
+        ble?.reevaluateBackgroundStream()
     }
 
     private func reset() {
         history = []
         lastHistory = nil
         client = nil
+        running = nil
+        savedSession = nil
+        isLoading = false
         reading = nil
         problem = nil
         lastAttempt = nil
         failures = 0
+        log.clear()
     }
+
+    // MARK: - Requests
+
+    /// `.manual` is the person pressing the button; it skips the pause but not a server rate limit.
+    func refresh(_ cause: PollTrigger) async {
+        guard running == nil, signedInEmail != nil else { return }
+        guard cause == .manual || isDue else {
+            // The strap may already have fetched the value of this minute; the curve still needs its past.
+            if cause == .screen, reading != nil, let client { await loadHistory(client) }
+            return
+        }
+        guard let active = client ?? makeClient() else { return }
+        client = active
+        running = active
+        isLoading = true
+        lastAttempt = Date()
+        let assertion = BackgroundTime()
+        defer {
+            assertion.end()
+            if running === active {
+                running = nil
+                isLoading = false
+            }
+        }
+        let result: Result<GlucoseReading, LinkUpError>
+        do {
+            result = .success(try await active.latestReading(within: Self.timeLimit))
+        } catch {
+            result = .failure(error as? LinkUpError ?? .offline)
+        }
+        let session = await active.session
+        // Signed out or switched accounts while the request ran: drop the answer.
+        guard client === active else { return }
+        if session != savedSession {
+            GlucoseCredentialStore.save(session: session)
+            savedSession = session
+        }
+        record(result, cause)
+        switch result {
+        case .success(let value):
+            reading = value
+            problem = nil
+            failures = 0
+            history = GlucoseHistory.merge(history, [value], now: Date())
+            // In the background nobody looks at the curve, so the extra request waits for the screen.
+            if cause == .screen || cause == .manual { await loadHistory(active) }
+        case .failure(let error):
+            problem = error
+            failures += 1
+        }
+    }
+
+    private func makeClient() -> LinkUpClient? {
+        guard let credentials = GlucoseCredentialStore.credentials else { return nil }
+        savedSession = GlucoseCredentialStore.session
+        return LinkUpClient(credentials: credentials, transport: URLSessionTransport(), session: savedSession)
+    }
+
+    /// The curve changes slowly, so it is fetched less often. A failure leaves the current value alone.
+    private func loadHistory(_ active: LinkUpClient) async {
+        if let lastHistory, abs(Date().timeIntervalSince(lastHistory)) < 5 * 60 { return }
+        lastHistory = Date()
+        guard let earlier = try? await active.history(), client === active else { return }
+        history = GlucoseHistory.merge(history, earlier, now: Date())
+    }
+
+    private func record(_ result: Result<GlucoseReading, LinkUpError>, _ cause: PollTrigger) {
+        let now = Date()
+        let battery = live?.connected == true ? live?.batteryPct.map { Int($0.rounded()) } : nil
+        switch result {
+        case .success(let value):
+            log.append(PollLogEntry(at: now, event: .success, trigger: cause,
+                                    readingAge: Int(now.timeIntervalSince(value.measuredAt)), strapBattery: battery))
+        case .failure(let error):
+            log.append(PollLogEntry(at: now, event: .failure, trigger: cause,
+                                    detail: error.logName, strapBattery: battery))
+        }
+    }
+}
+
+/// Asks iOS not to suspend the app until `end()`. Does nothing on the Mac.
+@MainActor
+private final class BackgroundTime {
+    #if os(iOS)
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask(withName: "noop.glucose") { [weak self] in
+            // iOS calls this on the main thread and ends the app if the task stays open.
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+    #else
+    func end() {}
+    #endif
 }

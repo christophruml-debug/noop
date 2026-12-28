@@ -803,6 +803,11 @@ public final class BLEManager: NSObject, ObservableObject {
     /// preference intent; the effective want is window-gated through `continuousCaptureWantsNow()` when
     /// "overnight only" is on, re-derived at every arm site.
     private var keepRealtimeForData = false
+    /// Fork only: a further reason to hold the stream open, asked at every arm site like the one above.
+    /// Set by `GlucoseService`, which needs the strap's packets to be woken while the phone is locked.
+    var glucoseWantsStream: () -> Bool = { false }
+    /// Fork only: called for every packet the strap sends. Must return quickly.
+    var onStrapData: (() -> Void)?
     /// #477 battery (parity with Android): STRAP battery-% at/below which the periodic offload cadence
     /// stretches to `lowBatteryBackfillIntervalSeconds` (0 = off), and at/below which the background
     /// continuous-HRV stream is released. Both key off the STRAP's charge (not the phone's), and both are
@@ -3364,6 +3369,8 @@ public final class BLEManager: NSObject, ObservableObject {
     /// precomputed, so a reconnect outside the window can never arm the flood from a stale value.
     /// Mirrors the Android `continuousCaptureWantsNow`.
     private func continuousCaptureWantsNow(now: Date = Date()) -> Bool {
+        // Fork only: independent of the HRV preference and of its low-battery pause below.
+        if glucoseWantsStream() { return true }
         guard keepRealtimeForData else { return false }
         // #477: while the STRAP's battery is low (≤ threshold, discharging), release the held-open
         // background stream — via the shared lowPowerThrottleActive gate. A Live screen still arms it via
@@ -3385,6 +3392,29 @@ public final class BLEManager: NSObject, ObservableObject {
             minuteOfDay: minuteOfDay,
             startMin: d.object(forKey: ContinuousHrvSchedule.quietStartKey) as? Int ?? ContinuousHrvSchedule.defaultStartMinutes,
             endMin: d.object(forKey: ContinuousHrvSchedule.quietEndKey) as? Int ?? ContinuousHrvSchedule.defaultEndMinutes)
+    }
+
+    /// Re-derives the background want and, on its closing edge, also stops the heavy R10/R11 burst that the
+    /// keep-alive re-arms alongside the toggle. Fork: split out of the keep-alive tick, and no longer tied
+    /// to the HRV preference, because the glucose window opens and closes the stream without it.
+    private func reconcileBackgroundStream() {
+        let captureWantNow = screenWantsRealtime || continuousCaptureWantsNow()
+        if wantsRealtime != captureWantNow, !screenWantsRealtime {
+            if captureWantNow {
+                log("Background stream: wanted now (HRV or glucose window); arming the realtime stream (#927)")
+            } else {
+                send(.sendR10R11Realtime, payload: [0x00])   // stop the heavy burst, like stopRealtime
+                log("Background stream: no longer wanted; realtime stream disarmed (#927)")
+            }
+        }
+        reconcileRealtime()   // recomputes wantsRealtime from the fresh predicate; toggles only on an edge
+    }
+
+    /// Fork only: the glucose settings or sign-in changed. Before the bond and during an offload the strap
+    /// is left alone; the post-bond arm and the next keep-alive tick re-derive the same want.
+    func reevaluateBackgroundStream() {
+        guard didBond, !backfilling else { return }
+        reconcileBackgroundStream()
     }
 
     /// Single reconciler for the realtime-HR TOGGLE. The stream should be armed while EITHER a screen
@@ -4805,16 +4835,7 @@ public final class BLEManager: NSObject, ObservableObject {
         // the false→true edge. Ticks with no transition cost one predicate evaluation. This runs BEFORE
         // the WHOOP4-only guard below so a 5/MG stream also disarms/re-arms on the window edges (send()
         // routes the 5/MG toggle and drops the WHOOP4-framed R10/R11 stop for it).
-        let captureWantNow = screenWantsRealtime || continuousCaptureWantsNow()
-        if wantsRealtime != captureWantNow, keepRealtimeForData, !screenWantsRealtime {
-            if captureWantNow {
-                log("Continuous HRV: overnight window opened; arming the realtime stream (#927)")
-            } else {
-                send(.sendR10R11Realtime, payload: [0x00])   // stop the heavy burst, like stopRealtime
-                log("Continuous HRV: overnight window closed; realtime stream disarmed until tonight (#927)")
-            }
-        }
-        reconcileRealtime()   // recomputes wantsRealtime from the fresh predicate; toggles only on an edge
+        reconcileBackgroundStream()
         // The command pings below are WHOOP4-framed; a 5/MG link drops them at the send() guard, so
         // skip them for 5/MG (it keeps the experimental strap log clean — re-subscribe + the 120s
         // bounce above are what keep a 5/MG link healthy).
@@ -7210,6 +7231,7 @@ extension BLEManager: @preconcurrency CBPeripheralDelegate {
         guard let data = characteristic.value else { return }
         let bytes = [UInt8](data)
         lastDataAt = Date()   // feed the liveness watchdog on every notification
+        onStrapData?()
         // #1809: count BEFORE the per-characteristic switch below, so the tally covers every inbound
         // frame including ones no branch consumes - the epitaph must answer "did anything arrive at all".
         inboundFrames += 1

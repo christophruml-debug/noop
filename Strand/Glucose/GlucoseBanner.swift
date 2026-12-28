@@ -15,7 +15,7 @@ struct GlucoseBanner: View {
             }
             .task {
                 while !Task.isCancelled {
-                    await glucose.refresh()
+                    await glucose.refresh(.screen)
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }

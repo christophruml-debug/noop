@@ -31,6 +31,21 @@ public actor LinkUpClient {
         self.now = now
     }
 
+    /// `latestReading()` with a limit for all of its requests together. iOS grants only a short time in
+    /// the background, and a request that never ended would block every later one.
+    public func latestReading(within limit: TimeInterval) async throws -> GlucoseReading {
+        try await withThrowingTaskGroup(of: GlucoseReading.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { try await self.latestReading() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+                throw LinkUpError.timedOut
+            }
+            guard let reading = try await group.next() else { throw LinkUpError.timedOut }
+            return reading
+        }
+    }
+
     public func latestReading() async throws -> GlucoseReading {
         if let until = blockedUntil, until > now() { throw LinkUpError.rateLimited(until: until) }
         var active = try await validSession()
@@ -173,17 +188,12 @@ public struct URLSessionTransport: HTTPTransport {
     public init() {}
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            // No cookies and no disk cache: nothing about the account or its values stays behind.
-            let session = URLSession(configuration: .ephemeral)
-            session.dataTask(with: request) { data, response, error in
-                if let data, let response = response as? HTTPURLResponse {
-                    continuation.resume(returning: (data, response))
-                } else {
-                    continuation.resume(throwing: error ?? LinkUpError.offline)
-                }
-            }.resume()
-            session.finishTasksAndInvalidate()
-        }
+        // No cookies and no disk cache: nothing about the account or its values stays behind.
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        // Ends early when the surrounding task is cancelled.
+        let (data, response) = try await session.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw LinkUpError.offline }
+        return (data, response)
     }
 }
