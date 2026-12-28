@@ -45,7 +45,7 @@ public enum GlucoseLevel: Equatable, Sendable {
 
 /// The recent values drawn as a curve.
 public enum GlucoseHistory {
-    public static let span: TimeInterval = 3 * 3600
+    public static let span: TimeInterval = 5 * 3600
 
     /// Joins two lists by measurement time, oldest first, keeping only the last `span`.
     public static func merge(_ old: [GlucoseReading], _ new: [GlucoseReading], now: Date) -> [GlucoseReading] {

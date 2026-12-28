@@ -58,6 +58,7 @@ struct AutomationsView: View {
             wristAlertsCard
             #endif
             GlucoseCard()
+            InsulinSettingsCard()
             doubleTapCard
             hapticsCard
             wearCard

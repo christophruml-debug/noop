@@ -157,12 +157,12 @@ final class LinkUpClientTests: XCTestCase {
         XCTAssertEqual(values, [.low, .preWarning, .preWarning, .inRange, .inRange, .high])
     }
 
-    func testHistoryKeepsThreeHoursOnceEach() {
+    func testHistoryKeepsFiveHoursOnceEach() {
         func at(_ minutesAgo: Double) -> GlucoseReading {
             GlucoseReading(milligramsPerDeciliter: 100, trend: nil, measuredAt: now.addingTimeInterval(-minutesAgo * 60))
         }
-        let merged = GlucoseHistory.merge([at(200), at(20)], [at(20), at(1)], now: now)
-        XCTAssertEqual(merged, [at(20), at(1)])
+        let merged = GlucoseHistory.merge([at(301), at(200), at(20)], [at(20), at(1)], now: now)
+        XCTAssertEqual(merged, [at(200), at(20), at(1)])
     }
 
     func testPollPolicy() {
