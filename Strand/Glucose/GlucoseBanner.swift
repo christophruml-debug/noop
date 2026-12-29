@@ -7,7 +7,9 @@ import GlucoseKit
 struct GlucoseBanner: View {
     @StateObject private var glucose = GlucoseService.shared
     @StateObject private var insulin = InsulinService.shared
+    @StateObject private var alarms = GlucoseAlarmService.shared
     @State private var enteringInsulin = false
+    @State private var showingAlarms = false
 
     var body: some View {
         if glucose.signedInEmail != nil {
@@ -22,7 +24,10 @@ struct GlucoseBanner: View {
                     try? await Task.sleep(nanoseconds: 15_000_000_000)
                 }
             }
+            .task { await alarms.watchSport() }
             .sheet(isPresented: $enteringInsulin) { InsulinSheet() }
+            // On its own view: two sheets on one view get in each other's way.
+            .background { Color.clear.sheet(isPresented: $showingAlarms) { GlucoseAlarmBoard() } }
         }
     }
 
@@ -30,7 +35,7 @@ struct GlucoseBanner: View {
         let reading = glucose.reading
         let minutes = reading.map { max(0, Int(now.timeIntervalSince($0.measuredAt) / 60)) }
         let outdated = (minutes ?? 0) >= 10
-        let level = reading.map { GlucoseLevel(milligramsPerDeciliter: $0.milligramsPerDeciliter) }
+        let level = reading.map { GlucoseLevel(milligramsPerDeciliter: $0.milligramsPerDeciliter, preWarningUpTo: alarms.warnLimit) }
         let tint = outdated ? StrandPalette.textTertiary : color(for: level)
         return StrandCard(padding: 18, tint: tint) {
             VStack(alignment: .leading, spacing: 10) {
@@ -69,6 +74,14 @@ struct GlucoseBanner: View {
                     curve(now: now, effect: effect)
                 }
                 insulinRow(now: now)
+                if alarms.settings.enabled {
+                    Divider()
+                    SportModeRow()
+                    Button { showingAlarms = true } label: {
+                        Label("Set up alerts", systemImage: "bell.badge").font(StrandFont.footnote)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(StrandPalette.accent)
+                }
             }
         }
     }
@@ -135,7 +148,7 @@ struct GlucoseBanner: View {
         return VStack(alignment: .leading, spacing: 4) {
             Chart {
                 insulinMarks(effect, now: now, floor: floor, top: insulinTop)
-                RuleMark(y: .value("Limit", Double(GlucoseLevel.preWarningUpTo)))
+                RuleMark(y: .value("Limit", Double(alarms.warnLimit)))
                     .foregroundStyle(StrandPalette.statusWarning)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
                 if ahead {
@@ -168,7 +181,7 @@ struct GlucoseBanner: View {
             .frame(height: hasInsulin ? 160 : 110)
             .accessibilityLabel(Text("Curve of the last 5 hours"))
             HStack {
-                Text("80 early warning").foregroundStyle(StrandPalette.statusWarning)
+                Text("\(alarms.warnLimit) early warning").foregroundStyle(StrandPalette.statusWarning)
                 Spacer()
                 if hasInsulin {
                     Text("Effect of \(InsulinKind.bolus.name)").foregroundStyle(StrandPalette.metricPurple)

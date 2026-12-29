@@ -27,7 +27,7 @@ public struct GlucoseReading: Codable, Equatable, Sendable {
     }
 }
 
-/// Where a value sits relative to the fixed limits of this build, in mg/dL.
+/// Where a value sits, in mg/dL. The early warning follows the alert settings, the rest is fixed.
 public enum GlucoseLevel: Equatable, Sendable {
     case low, preWarning, inRange, high
 
@@ -35,9 +35,9 @@ public enum GlucoseLevel: Equatable, Sendable {
     public static let preWarningUpTo = 80
     public static let highAbove = 180
 
-    public init(milligramsPerDeciliter value: Int) {
+    public init(milligramsPerDeciliter value: Int, preWarningUpTo limit: Int = Self.preWarningUpTo) {
         if value < Self.lowBelow { self = .low }
-        else if value <= Self.preWarningUpTo { self = .preWarning }
+        else if value <= limit { self = .preWarning }
         else if value > Self.highAbove { self = .high }
         else { self = .inRange }
     }

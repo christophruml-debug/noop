@@ -49,13 +49,17 @@ final class GlucoseService: ObservableObject {
     // MARK: - Strap
 
     /// Lets the strap set the pace: while its stream is open, iOS keeps waking the app for each packet.
-    func attach(ble: BLEManager, live: LiveState) {
+    func attach(ble: BLEManager, live: LiveState, workoutRunning: AnyPublisher<Bool, Never>) {
         self.ble = ble
         self.live = live
+        let alarms = GlucoseAlarmService.shared
+        alarms.needsChanged = { [weak self] in self?.alarmNeedsChanged() }
+        alarms.attach(ble: ble, live: live, workoutRunning: workoutRunning)
+        schedule.neededByAlarms = alarms.needsStream
         cancellables = []
         ble.glucoseWantsStream = { [weak self] in self?.wantsStream ?? false }
         // Every packet, not `live.$heartRate`: that one stays silent while the pulse does not change.
-        ble.onStrapData = { [weak self] in self?.trigger(.strapData) }
+        ble.onStrapData = { [weak self] in self?.strapData() }
         live.$lastSyncedAt.dropFirst().compactMap { $0 }.removeDuplicates()
             .sink { [weak self] _ in self?.trigger(.sync) }
             .store(in: &cancellables)
@@ -71,6 +75,8 @@ final class GlucoseService: ObservableObject {
             .sink { [weak self] _ in
                 guard let self, self.signedInEmail == nil else { return }
                 self.signedInEmail = GlucoseCredentialStore.credentials?.email
+                GlucoseAlarmService.shared.load()
+                self.alarmNeedsChanged()
                 self.ble?.reevaluateBackgroundStream()
             }
             .store(in: &cancellables)
@@ -79,6 +85,19 @@ final class GlucoseService: ObservableObject {
 
     private var wantsStream: Bool {
         signedInEmail != nil && schedule.wantsStream(at: Date(), calendar: .current)
+    }
+
+    private func strapData() {
+        guard signedInEmail != nil else { return }
+        GlucoseAlarmService.shared.packet(expectsValues: wantsStream)
+        trigger(.strapData)
+    }
+
+    private func alarmNeedsChanged() {
+        let needed = GlucoseAlarmService.shared.needsStream
+        guard needed != schedule.neededByAlarms else { return }
+        schedule.neededByAlarms = needed
+        ble?.reevaluateBackgroundStream()
     }
 
     /// Called for every packet of the strap, so the cheap checks come first.
@@ -146,6 +165,7 @@ final class GlucoseService: ObservableObject {
         lastAttempt = nil
         failures = 0
         log.clear()
+        GlucoseAlarmService.shared.reset()
     }
 
     // MARK: - Requests
@@ -191,6 +211,7 @@ final class GlucoseService: ObservableObject {
             problem = nil
             failures = 0
             history = GlucoseHistory.merge(history, [value], now: Date())
+            GlucoseAlarmService.shared.evaluate(value)
             // In the background nobody looks at the curve, so the extra request waits for the screen.
             if cause == .screen || cause == .manual { await loadHistory(active) }
         case .failure(let error):
