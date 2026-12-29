@@ -1,7 +1,7 @@
 # Temporary: publish the IPA that pull request 2 already built, because no macOS runner is handed out
 # to build the merge commit 6bcd9ca again. Its files are identical to the built commit f6b78da.
 name: Publish built IPA
-# Started by a push to this branch only.
+# Started by a push to this branch only, once Actions was enabled again.
 on:
   push:
     branches: [claude/project-thread-n4l8my]
