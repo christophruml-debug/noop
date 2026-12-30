@@ -20,8 +20,9 @@ concurrency:
 jobs:
   ios:
     # The macos-26 pools, arm64 and Intel, repeatedly handed out no runner. macos-15 does, and it carries
-    # Xcode 26 as well, which the iOS 26 SDK (glassEffect) needs; its default is an older one.
-    runs-on: macos-15
+    # Xcode 26 as well, which the iOS 26 SDK (glassEffect) needs; its default is an older one. On 2026-12-30
+    # GitHub reported a shortage of arm64 Macs, so this uses the Intel image; `macos-15` is the faster one.
+    runs-on: macos-15-intel
     timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
