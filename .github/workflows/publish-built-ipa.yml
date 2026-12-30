@@ -1,0 +1,60 @@
+# Temporary: publish the IPA that pull request 3 already built. Its files are identical to the merge commit.
+name: Publish built IPA
+on:
+  push:
+    branches: [claude/project-thread-nricnw]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VER: "12.0.17"
+      BUILD: "452"
+      COMMIT: 5bf613d0659f47f7dfc58d0666276dba589d4f4e
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipa
+          run-id: "52764421326"
+          github-token: ${{ github.token }}
+      - name: Check the IPA
+        run: |
+          mkdir /tmp/x && unzip -q NOOP-glucose.ipa -d /tmp/x
+          python3 - <<'P'
+          import glob, json, os, plistlib
+          app = glob.glob('/tmp/x/Payload/*.app')[0]
+          widget = app + '/PlugIns/NOOPWidgets.appex'
+          for bundle in (app, widget):
+              info = plistlib.load(open(bundle + '/Info.plist', 'rb'))
+              assert info['CFBundleShortVersionString'] == os.environ['VER'], info
+              assert info['CFBundleVersion'] == os.environ['BUILD'], info
+              actions = json.load(open(bundle + '/Metadata.appintents/extract.actionsdata'))['actions']
+              print(bundle, [a for a in actions if 'nsulin' in a])
+          german = plistlib.load(open(app + '/de.lproj/Localizable.strings', 'rb'))
+          assert german['Sport mode'] == 'Sportmodus'
+          assert german['Warns from %lld, until about %@'] == 'Warnt ab %1$lld, bis etwa %2$@'
+          P
+      - name: Publish release and AltStore source
+        run: |
+          TAG="glucose-v${VER}"
+          gh release create "$TAG" NOOP-glucose.ipa --repo "$GITHUB_REPOSITORY" \
+            --target "${{ github.event.repository.default_branch }}" --prerelease \
+            --title "NOOP glucose ${VER} (${BUILD})" \
+            --notes "Own iOS build from the glucose branch, commit ${COMMIT}."
+          mkdir source-branch
+          python3 Tools/fork_altstore_source.py \
+            --template altstore-source.json --ipa NOOP-glucose.ipa \
+            --repo "$GITHUB_REPOSITORY" --tag "$TAG" \
+            --out source-branch/altstore-source.json
+          cd source-branch
+          git init -q -b altstore
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add altstore-source.json
+          git commit -qm "AltStore source ${VER} (${BUILD})"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" altstore
