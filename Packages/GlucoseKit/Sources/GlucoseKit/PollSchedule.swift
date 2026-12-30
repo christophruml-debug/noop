@@ -17,6 +17,8 @@ public struct PollSchedule: Equatable, Sendable {
 
     public var enabled: Bool
     public var allDay: Bool
+    /// The alerts need the pulse or a value each minute right now, whatever the time of day.
+    public var neededByAlarms = false
 
     public init(enabled: Bool = true, allDay: Bool = false) {
         self.enabled = enabled
@@ -25,7 +27,7 @@ public struct PollSchedule: Equatable, Sendable {
 
     /// Whether the strap's stream should be held open now.
     public func wantsStream(at date: Date, calendar: Calendar) -> Bool {
-        enabled && (allDay || Self.isNight(date, calendar: calendar))
+        enabled && (allDay || neededByAlarms || Self.isNight(date, calendar: calendar))
     }
 
     public func allows(_ trigger: PollTrigger, at date: Date, calendar: Calendar) -> Bool {

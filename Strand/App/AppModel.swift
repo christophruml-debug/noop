@@ -438,7 +438,8 @@ final class AppModel: ObservableObject {
         AppModel.shared = self   // publish for App Intents (Shortcuts) , see the static above (#42)
 
         // Fork only: before the seed below, so its reconcile already knows the glucose window.
-        GlucoseService.shared.attach(ble: ble, live: live)
+        GlucoseService.shared.attach(ble: ble, live: live,
+                                     workoutRunning: $activeWorkout.map { $0 != nil }.eraseToAnyPublisher())
 
         // Seed the BLE client with the persisted "Continuous HRV capture" intent so `wantsRealtime`
         // reflects it from launch , the reconciler then arms the dense stream as soon as the strap bonds
@@ -1803,6 +1804,11 @@ final class AppModel: ObservableObject {
             return
         }
         lastDoubleTapAt = now
+        // Fork only: the first tap during a low glucose alert silences it.
+        if GlucoseAlarmService.shared.handleDoubleTap() {
+            live.append(log: Self.stamped("Double-tap → glucose alert silenced"))
+            return
+        }
         if let override = strapDoubleTapOverride {
             live.append(log: Self.stamped("Double-tap → Lift Log: next"))
             override()

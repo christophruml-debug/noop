@@ -8,6 +8,7 @@ struct GlucoseCard: View {
     @State private var email = ""
     @State private var password = ""
     @State private var saveFailed = false
+    @State private var showingAlarms = false
 
     var body: some View {
         StrandCard(padding: 20, tint: StrandPalette.accent) {
@@ -27,6 +28,11 @@ struct GlucoseCard: View {
                     .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .sheet(isPresented: $showingAlarms) { GlucoseAlarmBoard() }
+        .task(id: glucose.signedInEmail) {
+            // Alerts are on from the start, and without a strap to buzz they need the iPhone.
+            if glucose.signedInEmail != nil { GlucoseAlarmService.requestAuthorization() }
         }
         .task {
             while !Task.isCancelled {
@@ -88,6 +94,11 @@ struct GlucoseCard: View {
                     .buttonStyle(.bordered)
             }
             Divider()
+            Button { showingAlarms = true } label: {
+                Label("Set up alerts and sport mode", systemImage: "bell.badge")
+            }
+            .buttonStyle(.borderedProminent).tint(StrandPalette.accent)
+            Divider()
             backgroundSettings
         }
     }
@@ -101,9 +112,15 @@ struct GlucoseCard: View {
             .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
             .fixedSize(horizontal: false, vertical: true)
         if glucose.schedule.enabled {
-            Toggle("Once a minute all day",
-                   isOn: Binding(get: { glucose.schedule.allDay }, set: { glucose.setAllDay($0) }))
-                .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).tint(StrandPalette.accent)
+            if glucose.schedule.neededByAlarms {
+                Text("At the moment once a minute at any time, because the alerts need it.")
+                    .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Toggle("Once a minute all day",
+                       isOn: Binding(get: { glucose.schedule.allDay }, set: { glucose.setAllDay($0) }))
+                    .font(StrandFont.body).foregroundStyle(StrandPalette.textPrimary).tint(StrandPalette.accent)
+            }
             nights
         }
     }
@@ -136,7 +153,7 @@ struct GlucoseCard: View {
             Text("Goal: 95 percent and no gap over 10 minutes, three nights in a row.")
                 .font(StrandFont.footnote).foregroundStyle(StrandPalette.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
-            // Times and error names only, no glucose values and nothing about the account.
+            // Times and the names of errors and alerts only, no glucose values and nothing about the account.
             ShareLink(item: glucose.log.url) { Text("Share log") }
                 .font(StrandFont.subhead).tint(StrandPalette.accent)
         }

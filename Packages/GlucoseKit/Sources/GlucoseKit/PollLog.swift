@@ -3,13 +3,13 @@ import Foundation
 /// One line of the local log. Holds no glucose value and nothing about the account.
 public struct PollLogEntry: Codable, Equatable, Sendable {
     public enum Event: String, Codable, Sendable {
-        case success, failure, strapConnected, strapDisconnected
+        case success, failure, strapConnected, strapDisconnected, alert
     }
 
     public let at: Date
     public let event: Event
     public let trigger: PollTrigger?
-    /// Name of the error, see `LinkUpError.logName`.
+    /// Name of the error or alert, see `LinkUpError.logName` and `GlucoseAlert.logName`.
     public let detail: String?
     /// Seconds between the measurement and the request.
     public let readingAge: Int?
