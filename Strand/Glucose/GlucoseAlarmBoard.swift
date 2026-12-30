@@ -154,7 +154,7 @@ struct GlucoseAlarmBoard: View {
     // MARK: - Parts
 
     private func card<Content: View>(icon: String, title: LocalizedStringKey,
-                                     @ViewBuilder content: () -> Content) -> some View {
+                                     @ViewBuilder content: @escaping () -> Content) -> some View {
         StrandCard(padding: 20, tint: StrandPalette.accent) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
