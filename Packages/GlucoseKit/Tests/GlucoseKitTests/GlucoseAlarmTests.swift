@@ -106,11 +106,12 @@ final class GlucoseAlarmTests: XCTestCase {
     }
 
     func testHighQuietAtNightReportsInTheMorning() {
-        settings.highAtNight = false
         XCTAssertNil(feed(210, at: time(5)))
         XCTAssertNil(feed(210, at: time(6, 59)))
         XCTAssertNotNil(feed(210, at: time(7)))
         XCTAssertNotNil(feed(70, at: time(23)), "low values alert at any time")
+        settings.highAtNight = true
+        XCTAssertNotNil(feed(210, at: time(23, 30)))
     }
 
     func testSwitches() {

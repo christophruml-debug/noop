@@ -40,7 +40,7 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
     public var highEnabled = true
     public var highSteps = [HighStep(above: 200, after: 0, repeatEvery: 0),
                             HighStep(above: 250, after: 30, repeatEvery: 30)]
-    public var highAtNight = true
+    public var highAtNight = false
 
     public var sportLowAt = 100
     public var sportRepeat = 15
