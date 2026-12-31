@@ -9,7 +9,7 @@ final class GlucoseGlanceTests: XCTestCase {
     }
 
     func glance(_ history: [GlucoseReading]) -> GlucoseGlance {
-        GlucoseGlance(reading: reading(72, 0), history: history, lowLimit: 80, highLimit: 200, open: .low,
+        GlucoseGlance(reading: reading(72, 0), history: history, lowLimit: 80, sportLimit: 100, highLimit: 200, open: .low,
                       acknowledged: nil, sport: true, insulin: 1.44)
     }
 

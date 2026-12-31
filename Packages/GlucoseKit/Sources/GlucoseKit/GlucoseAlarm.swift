@@ -1,8 +1,7 @@
 import Foundation
 
 public enum LowLevel: Int, Codable, Comparable, Sendable {
-    /// Between the normal limit and the earlier one of sport mode.
-    case sport, low
+    case low
     /// Below 65, where the Libre app sounds its own alarm.
     case urgent
 
@@ -11,6 +10,8 @@ public enum LowLevel: Int, Codable, Comparable, Sendable {
 
 public enum GlucoseAlert: Equatable, Sendable {
     case low(value: Int, level: LowLevel)
+    /// The extra warning of sport mode, above the limit of the low alert.
+    case sport(value: Int)
     /// `minutes` counts from the first value at or above the step's limit.
     case high(value: Int, above: Int, minutes: Int)
     case noData
@@ -18,7 +19,7 @@ public enum GlucoseAlert: Equatable, Sendable {
     /// For the local log, without the value.
     public var logName: String {
         switch self {
-        case .low(_, .sport): return "low sport"
+        case .sport: return "sport"
         case .low: return "low"
         case .high: return "high"
         case .noData: return "no data"
@@ -28,7 +29,7 @@ public enum GlucoseAlert: Equatable, Sendable {
 
 /// Which alert the person can acknowledge, or has acknowledged.
 public enum GlucosePhase: String, Codable, Sendable {
-    case low, high
+    case low, sport, high
 }
 
 /// Turns readings into alerts. Pure and storable, so a restart neither repeats an alert nor forgets that
@@ -50,12 +51,28 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
     /// Requests are about a minute apart; this keeps "every 5 minutes" from becoming 6.
     static let tolerance: TimeInterval = 30
 
-    private struct Low: Codable, Equatable, Sendable {
-        var level: LowLevel
+    /// What decides whether a low value or sport warning speaks again.
+    private struct Quiet: Codable, Equatable, Sendable {
         var lastAlert: Date
         var recovered = 0
-        /// Nothing up to this level alerts any more.
-        var seen: LowLevel?
+        var seen = false
+
+        /// A value above the limit. Returns true once the value counts as recovered.
+        mutating func recovers(_ value: Int, limit: Int) -> Bool {
+            recovered = value >= limit + GlucoseAlarm.lowMargin ? recovered + 1 : 0
+            return recovered >= 2
+        }
+
+        func isDue(_ now: Date, every minutes: Int) -> Bool {
+            let since = now.timeIntervalSince(lastAlert)
+            // A negative time means the clock was set back.
+            return minutes > 0 && (since < 0 || since >= Double(minutes) * 60 - GlucoseAlarm.tolerance)
+        }
+    }
+
+    private struct Low: Codable, Equatable, Sendable {
+        var level: LowLevel
+        var quiet: Quiet
     }
 
     private struct High: Codable, Equatable, Sendable {
@@ -65,6 +82,7 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
 
     private var lastReading: Date?
     private var low: Low?
+    private var sport: Quiet?
     private var high: [UUID: High] = [:]
     private var highSeen = false
     private var noDataReported = false
@@ -84,61 +102,72 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
         noDataReported = false
         guard settings.enabled else {
             low = nil
+            self.sport = nil
             high = [:]
             highSeen = false
             return nil
         }
-        if let previous, reading.measuredAt.timeIntervalSince(previous) > Self.longestLowGap { low = nil }
-        // Both are always updated; a low value is the more pressing one.
-        let lowAlert = evaluateLow(reading.milligramsPerDeciliter, now: now, sport: sport, settings: settings)
+        if let previous, reading.measuredAt.timeIntervalSince(previous) > Self.longestLowGap {
+            low = nil
+            self.sport = nil
+        }
+        // All are always updated; a low value is the most pressing one, the extra warning of sport the least.
+        let value = reading.milligramsPerDeciliter
+        let lowAlert = evaluateLow(value, now: now, settings: settings)
+        let sportAlert = evaluateSport(value, now: now, active: sport, lowAlerted: lowAlert != nil, settings: settings)
         let highAlert = evaluateHigh(reading, previous: previous, now: now, settings: settings, calendar: calendar)
-        return lowAlert ?? highAlert
+        return lowAlert ?? highAlert ?? sportAlert
     }
 
     // MARK: - Low
 
-    private mutating func evaluateLow(_ value: Int, now: Date, sport: Bool, settings: GlucoseAlarmSettings) -> GlucoseAlert? {
+    private mutating func evaluateLow(_ value: Int, now: Date, settings: GlucoseAlarmSettings) -> GlucoseAlert? {
         guard settings.lowEnabled else {
             low = nil
             return nil
         }
-        let limit = settings.lowLimit(sport: sport)
-        guard value <= limit else {
-            guard var current = low else { return nil }
-            current.recovered = value >= limit + Self.lowMargin ? current.recovered + 1 : 0
-            low = current.recovered >= 2 ? nil : current
+        guard value <= settings.lowAt else {
+            if low?.quiet.recovers(value, limit: settings.lowAt) == true { low = nil }
             return nil
         }
-        let level: LowLevel = value < GlucoseLevel.lowBelow ? .urgent : value <= settings.lowAt ? .low : .sport
+        let level: LowLevel = value < GlucoseLevel.lowBelow ? .urgent : .low
         guard var current = low else {
-            low = Low(level: level, lastAlert: now)
+            low = Low(level: level, quiet: Quiet(lastAlert: now))
             return .low(value: value, level: level)
         }
-        current.recovered = 0
+        current.quiet.recovered = 0
         let worse = level > current.level
-        if worse {
-            current.level = level
-        } else if level < current.level, value >= upperEdge(of: current.level, settings) + Self.lowMargin {
-            // Only a clear rise counts as better, or a value swinging around the limit would alert each minute.
-            current.level = level
-            // Back above the normal limit during sport: the next real low is a new one.
-            if level == .sport, current.seen != nil { current.seen = .sport }
-        }
-        let pause = Double(current.level == .sport ? settings.sportRepeat : settings.lowRepeat) * 60
-        let since = now.timeIntervalSince(current.lastAlert)
-        // A negative time means the clock was set back.
-        let due = worse || (pause > 0 && (since < 0 || since >= pause - Self.tolerance))
-        guard due, current.seen.map({ current.level > $0 }) ?? true else {
-            low = current
-            return nil
-        }
-        current.lastAlert = now
+        // Only a clear rise counts as better, or a value swinging around the limit would alert each minute.
+        if worse || value >= GlucoseLevel.lowBelow + Self.lowMargin { current.level = level }
+        let due = !current.quiet.seen && (worse || current.quiet.isDue(now, every: settings.lowRepeat))
+        if due { current.quiet.lastAlert = now }
         low = current
-        return .low(value: value, level: level)
+        return due ? .low(value: value, level: level) : nil
     }
 
-    private func upperEdge(of level: LowLevel, _ settings: GlucoseAlarmSettings) -> Int {
-        level == .urgent ? GlucoseLevel.lowBelow : settings.lowAt
+    // MARK: - Sport
+
+    /// An extra warning between the two limits. It never changes the low alert, which takes over below its own.
+    private mutating func evaluateSport(_ value: Int, now: Date, active: Bool, lowAlerted: Bool,
+                                        settings: GlucoseAlarmSettings) -> GlucoseAlert? {
+        guard active else {
+            sport = nil
+            return nil
+        }
+        guard value <= settings.sportLowAt else {
+            if sport?.recovers(value, limit: settings.sportLowAt) == true { sport = nil }
+            return nil
+        }
+        let covered = settings.lowEnabled && value <= settings.lowAt
+        guard var current = sport else {
+            sport = Quiet(lastAlert: now, seen: covered && low?.quiet.seen == true)
+            return covered ? nil : .sport(value: value)
+        }
+        current.recovered = 0
+        let due = !covered && !current.seen && current.isDue(now, every: settings.sportRepeat)
+        if due || lowAlerted { current.lastAlert = now }
+        sport = current
+        return due ? .sport(value: value) : nil
     }
 
     // MARK: - Acknowledging
@@ -146,24 +175,26 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
     /// The alert that waits to be acknowledged. A high value that was never reported, as at night, is none.
     public func open(at now: Date) -> GlucosePhase? {
         guard isCurrent(now) else { return nil }
-        if let low, low.seen.map({ low.level > $0 }) ?? true { return .low }
+        if let low, !low.quiet.seen { return .low }
+        if let sport, !sport.seen { return .sport }
         return !highSeen && high.values.contains { $0.lastAlert != nil } ? .high : nil
     }
 
     /// The alert that is quiet because it was acknowledged.
     public func acknowledged(at now: Date) -> GlucosePhase? {
         guard isCurrent(now), open(at: now) == nil else { return nil }
-        return low?.seen != nil ? .low : highSeen ? .high : nil
+        return low != nil ? .low : sport != nil ? .sport : highSeen ? .high : nil
     }
 
     /// Returns false when nothing is open.
     public mutating func acknowledge(now: Date) -> Bool {
         guard let phase = open(at: now) else { return false }
         switch phase {
-        // Seeing the early warning of sport mode says nothing about a real low later on.
         case .low:
-            let level = low?.level
-            low?.seen = level == .sport ? .sport : .urgent
+            low?.quiet.seen = true
+            sport?.seen = true
+        // Seeing the extra warning of sport mode says nothing about a real low later on.
+        case .sport: sport?.seen = true
         case .high: highSeen = true
         }
         return true

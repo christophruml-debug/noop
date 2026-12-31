@@ -66,7 +66,7 @@ final class GlucoseLiveActivityController {
     private func makeGlance() -> GlucoseGlance? {
         guard let reading = glucose.reading else { return nil }
         let settings = alarms.settings
-        return GlucoseGlance(reading: reading, history: glucose.history, lowLimit: alarms.warnLimit,
+        return GlucoseGlance(reading: reading, history: glucose.history, lowLimit: alarms.lowLimit, sportLimit: alarms.sportLimit,
                              highLimit: settings.enabled && settings.highEnabled ? settings.highSteps.map(\.above).min() : nil,
                              open: alarms.openAlert, acknowledged: alarms.acknowledgedAlert, sport: alarms.sportActive,
                              insulin: insulin.log.last(.bolus) == nil ? nil : insulin.log.activeUnits(at: Date()))

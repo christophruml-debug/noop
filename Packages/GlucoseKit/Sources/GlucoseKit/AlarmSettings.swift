@@ -41,6 +41,7 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
                             HighStep(above: 250, after: 30, repeatEvery: 30)]
     public var highAtNight = false
 
+    /// Sport mode warns at or below this value, in addition to the low alert.
     public var sportLowAt = 100
     /// As `lowRepeat`.
     public var sportRepeat = 15
@@ -68,15 +69,12 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
 
     public func buzz(for alert: GlucoseAlert, night: Bool) -> StrapBuzz {
         switch alert {
-        case .low(_, .sport): return buzzSport
+        case .sport: return buzzSport
         case .low: return night ? buzzLowNight : buzzLow
         case .high: return night ? buzzHighNight : buzzHigh
         case .noData: return .short
         }
     }
-
-    /// The value at or below which the low alert starts.
-    public func lowLimit(sport: Bool) -> Int { sport ? max(lowAt, sportLowAt) : lowAt }
 
     /// A field missing in the stored data keeps its default, so a later version can add fields.
     public init(from decoder: Decoder) throws {

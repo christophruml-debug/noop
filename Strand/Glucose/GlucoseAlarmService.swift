@@ -66,12 +66,17 @@ final class GlucoseAlarmService: ObservableObject {
 
     /// Whether the strap's stream has to stay open outside the night as well.
     var needsStream: Bool {
-        testAt != nil || (settings.enabled && settings.lowEnabled && (settings.sportAutomatic || sportActive))
+        testAt != nil || (settings.enabled && (settings.sportAutomatic || sportActive))
     }
 
-    /// The limit of the low alert right now, or the usual one while the alert is off.
-    var warnLimit: Int {
-        settings.enabled && settings.lowEnabled ? settings.lowLimit(sport: sportActive) : GlucoseLevel.preWarningUpTo
+    /// The limit of the low alert, or the usual one while the alert is off.
+    var lowLimit: Int {
+        settings.enabled && settings.lowEnabled ? settings.lowAt : GlucoseLevel.preWarningUpTo
+    }
+
+    /// Where sport mode warns in addition; nil while it does not.
+    var sportLimit: Int? {
+        settings.enabled && sportActive && settings.sportLowAt > lowLimit ? settings.sportLowAt : nil
     }
 
     // MARK: - Settings
@@ -265,10 +270,12 @@ final class GlucoseAlarmService: ObservableObject {
     private func deliver(_ alert: GlucoseAlert) {
         let buzz = settings.buzz(for: alert, night: isNight)
         switch alert {
-        case .low(let value, let level):
-            let title = level == .sport ? String(localized: "\(value) mg/dL during sport") : String(localized: "\(value) mg/dL, low")
-            deliver(title: title, body: String(localized: "Seen it? Double-tap the strap."), log: alert.logName,
-                    buzz: buzz, canAcknowledge: true)
+        case .low(let value, _):
+            deliver(title: String(localized: "\(value) mg/dL, low"), body: String(localized: "Seen it? Double-tap the strap."),
+                    log: alert.logName, buzz: buzz, canAcknowledge: true)
+        case .sport(let value):
+            deliver(title: String(localized: "\(value) mg/dL during sport"),
+                    body: String(localized: "Seen it? Double-tap the strap."), log: alert.logName, buzz: buzz, canAcknowledge: true)
         case .high(let value, let above, let minutes):
             let body = minutes > 0 ? String(localized: "At or above \(above) for \(minutes) min.")
                 : String(localized: "Reached \(above).")

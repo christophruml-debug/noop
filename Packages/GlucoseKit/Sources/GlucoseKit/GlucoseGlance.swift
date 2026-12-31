@@ -17,6 +17,8 @@ public struct GlucoseGlance: Codable, Hashable, Sendable {
     public let trend: GlucoseTrend?
     public let measuredAt: Date
     public let lowLimit: Int
+    /// Where sport mode warns, nil while it is off.
+    public let sportLimit: Int?
     /// The lowest high step, nil while the high alert is off.
     public let highLimit: Int?
     public var open: GlucosePhase?
@@ -28,12 +30,13 @@ public struct GlucoseGlance: Codable, Hashable, Sendable {
     let minutes: [Int]
     let values: [Int]
 
-    public init(reading: GlucoseReading, history: [GlucoseReading], lowLimit: Int, highLimit: Int?,
+    public init(reading: GlucoseReading, history: [GlucoseReading], lowLimit: Int, sportLimit: Int?, highLimit: Int?,
                 open: GlucosePhase?, acknowledged: GlucosePhase?, sport: Bool, insulin: Double?) {
         value = reading.milligramsPerDeciliter
         trend = reading.trend
         measuredAt = reading.measuredAt
         self.lowLimit = lowLimit
+        self.sportLimit = sportLimit
         self.highLimit = highLimit
         self.open = open
         self.acknowledged = acknowledged

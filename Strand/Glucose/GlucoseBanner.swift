@@ -35,7 +35,7 @@ struct GlucoseBanner: View {
         let reading = glucose.reading
         let minutes = reading.map { max(0, Int(now.timeIntervalSince($0.measuredAt) / 60)) }
         let outdated = (minutes ?? 0) >= 10
-        let level = reading.map { GlucoseLevel(milligramsPerDeciliter: $0.milligramsPerDeciliter, preWarningUpTo: alarms.warnLimit) }
+        let level = reading.map { GlucoseLevel(milligramsPerDeciliter: $0.milligramsPerDeciliter, preWarningUpTo: alarms.lowLimit) }
         let tint = outdated ? StrandPalette.textTertiary : color(for: level)
         return StrandCard(padding: 18, tint: tint) {
             VStack(alignment: .leading, spacing: 10) {
@@ -79,8 +79,13 @@ struct GlucoseBanner: View {
                         Label("Alert seen", systemImage: "checkmark").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent).tint(StrandPalette.statusCritical)
-                } else if alarms.acknowledgedAlert != nil {
-                    Label("Alert seen. Quiet until the value is back in range.", systemImage: "bell.slash")
+                } else if let seen = alarms.acknowledgedAlert {
+                    Label {
+                        seen == .sport ? Text("Sport warning seen. The low alert stays on.")
+                            : Text("Alert seen. Quiet until the value is back in range.")
+                    } icon: {
+                        Image(systemName: "bell.slash")
+                    }
                         .font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
                 }
                 if alarms.settings.enabled {
@@ -157,9 +162,14 @@ struct GlucoseBanner: View {
         return VStack(alignment: .leading, spacing: 4) {
             Chart {
                 insulinMarks(effect, now: now, floor: floor, top: insulinTop)
-                RuleMark(y: .value("Limit", Double(alarms.warnLimit)))
+                RuleMark(y: .value("Limit", Double(alarms.lowLimit)))
                     .foregroundStyle(StrandPalette.statusWarning)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                if let limit = alarms.sportLimit {
+                    RuleMark(y: .value("Limit", Double(limit)))
+                        .foregroundStyle(StrandPalette.accent)
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                }
                 if ahead {
                     RuleMark(x: .value("Time", now))
                         .foregroundStyle(StrandPalette.textTertiary)
@@ -190,7 +200,8 @@ struct GlucoseBanner: View {
             .frame(height: hasInsulin ? 160 : 110)
             .accessibilityLabel(Text("Curve of the last 5 hours"))
             HStack {
-                Text("\(alarms.warnLimit) early warning").foregroundStyle(StrandPalette.statusWarning)
+                Text("\(alarms.lowLimit) early warning").foregroundStyle(StrandPalette.statusWarning)
+                if let limit = alarms.sportLimit { Text("\(limit) sport").foregroundStyle(StrandPalette.accent) }
                 Spacer()
                 if hasInsulin {
                     Text("Effect of \(InsulinKind.bolus.name)").foregroundStyle(StrandPalette.metricPurple)

@@ -78,8 +78,8 @@ struct GlucoseLiveActivity: Widget {
                     label(Text("Alert seen"), fill: StrandPalette.statusCritical.opacity(0.25))
                 }
                 .buttonStyle(.plain)
-            } else if glance.acknowledged != nil {
-                Text("Quiet until in range")
+            } else if let seen = glance.acknowledged {
+                (seen == .sport ? Text("Sport warning seen") : Text("Quiet until in range"))
                     .font(StrandFont.caption).foregroundStyle(StrandPalette.textSecondary)
                     .lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
             }
@@ -115,6 +115,11 @@ struct GlucoseGlanceChart: View {
             RuleMark(y: .value("Limit", glance.lowLimit))
                 .foregroundStyle(StrandPalette.statusWarning)
                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            if let limit = glance.sportLimit, limit < highest {
+                RuleMark(y: .value("Limit", limit))
+                    .foregroundStyle(StrandPalette.accent)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+            }
             if let limit = glance.highLimit, limit < highest {
                 RuleMark(y: .value("Limit", limit))
                     .foregroundStyle(StrandPalette.statusWarning)

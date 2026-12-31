@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Sport warning seen": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Sport warning seen"}}, "de": {"stringUnit": {"state": "translated", "value": "Sport-Warnung gesehen"}}}},
     "Alert seen": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Alert seen"}}, "de": {"stringUnit": {"state": "translated", "value": "Alarm gesehen"}}}},
     "Quiet until in range": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Quiet until in range"}}, "de": {"stringUnit": {"state": "translated", "value": "Stumm bis wieder normal"}}}},
     "Stop sport": {"localizations": {"en": {"stringUnit": {"state": "translated", "value": "Stop sport"}}, "de": {"stringUnit": {"state": "translated", "value": "Sport beenden"}}}},
