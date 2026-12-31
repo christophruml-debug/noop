@@ -42,18 +42,43 @@ final class GlucoseAlarmTests: XCTestCase {
         XCTAssertEqual(run([85, 86, 80], from: 5).keys.sorted(), [7])
     }
 
-    func testSportWarnsEarlier() {
+    func testSportWarnsInAddition() {
         XCTAssertEqual(run([95, 95]), [:])
         XCTAssertEqual(run(Array(repeating: 95, count: 17), from: 2, sport: true),
-                       [2: .low(value: 95, level: .sport), 17: .low(value: 95, level: .sport)])
-        // Reaching the normal limit alerts at once, then at the normal pace.
+                       [2: .sport(value: 95), 17: .sport(value: 95)])
+        // The low alert starts at its own limit at once, then at its own pace.
         XCTAssertEqual(run([80, 81, 80, 81, 80, 80], from: 19, sport: true),
                        [19: .low(value: 80, level: .low), 24: .low(value: 80, level: .low)])
     }
 
-    func testSportLimitNeverLowersTheNormalOne() {
+    /// Below its limit the low alert is the same with and without sport, and so is the high alert.
+    func testSportChangesNoOtherAlert() {
+        let values = [100, 90, 82, 80, 78, 70, 64, 63, 70, 80, 84, 86, 90, 79, 75, 60, 90, 95, 110, 120,
+                      190, 200, 240, 255, 260] + Array(repeating: 260, count: 60)
+        for acknowledgeAt in [nil, 1, 4, 13, 22] {
+            var results: [[Int: GlucoseAlert]] = []
+            for sport in [false, true] {
+                alarm = GlucoseAlarm()
+                var alerts: [Int: GlucoseAlert] = [:]
+                for (minute, value) in values.enumerated() {
+                    alerts.merge(run([value], from: minute, sport: sport)) { $1 }
+                    if minute == acknowledgeAt { _ = alarm.acknowledge(now: time(12, minute)) }
+                }
+                results.append(alerts.filter { if case .sport = $0.value { return false } else { return true } })
+            }
+            XCTAssertFalse(results[0].isEmpty)
+            XCTAssertEqual(results[0], results[1], "acknowledged at \(acknowledgeAt ?? -1)")
+        }
+    }
+
+    func testSportWarnsWhileTheLowAlertIsOff() {
+        settings.lowEnabled = false
+        XCTAssertEqual(run([95, 70], sport: true), [0: .sport(value: 95)])
+    }
+
+    func testSportLimitBelowTheNormalOneAddsNothing() {
         settings.lowAt = 110
-        XCTAssertEqual(settings.lowLimit(sport: true), 110)
+        XCTAssertEqual(run([105, 98], sport: true), [0: .low(value: 105, level: .low)])
     }
 
     func testAcknowledgedLowStaysQuietUntilBackInRange() {
@@ -69,7 +94,9 @@ final class GlucoseAlarmTests: XCTestCase {
 
     func testAcknowledgedSportWarningDoesNotHideARealLow() {
         run([95], sport: true)
+        XCTAssertEqual(alarm.open(at: time(12)), .sport)
         XCTAssertTrue(alarm.acknowledge(now: time(12)))
+        XCTAssertEqual(alarm.acknowledged(at: time(12)), .sport)
         XCTAssertEqual(run(Array(repeating: 90, count: 20) + [80], from: 1, sport: true).keys.sorted(), [21])
         XCTAssertTrue(alarm.acknowledge(now: time(12, 21)))
         XCTAssertEqual(run([60, 80, 90, 90, 80], from: 22, sport: true).keys.sorted(), [26])
@@ -114,7 +141,7 @@ final class GlucoseAlarmTests: XCTestCase {
         let low = GlucoseAlert.low(value: 60, level: .urgent)
         XCTAssertEqual(settings.buzz(for: low, night: false), .double)
         XCTAssertEqual(settings.buzz(for: low, night: true), .continuous)
-        XCTAssertEqual(settings.buzz(for: .low(value: 95, level: .sport), night: true), .double)
+        XCTAssertEqual(settings.buzz(for: .sport(value: 95), night: true), .double)
         XCTAssertEqual(settings.buzz(for: .high(value: 210, above: 200, minutes: 0), night: false), .short)
         for buzz in StrapBuzz.allCases {
             XCTAssertEqual(buzz.steps.first?.at, 0)

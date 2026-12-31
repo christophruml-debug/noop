@@ -73,9 +73,13 @@ struct GlucoseAlarmBoard: View {
         return card(icon: "figure.run", title: "Sport mode") {
             SportModeRow()
             Divider()
-            stepper("Low alert already from \(s.lowLimit(sport: true)) mg/dL", \.sportLowAt, GlucoseAlarmSettings.sportLowRange, 5)
+            stepper("Extra warning from \(s.sportLowAt) mg/dL", \.sportLowAt, GlucoseAlarmSettings.sportLowRange, 5)
             reminder(\.sportRepeat)
-            note("At \(s.lowAt) mg/dL and below the normal low alert takes over.")
+            picker("Vibration", \.buzzSport)
+            note("This warning comes on top. The low and high alerts stay as they are, also after you confirmed it.")
+            if s.lowEnabled, s.sportLowAt <= s.lowAt {
+                note("The low alert already starts at \(s.lowAt) mg/dL, so there is no extra warning.")
+            }
             Divider()
             Toggle("Recognise sport by pulse", isOn: setting(\.sportAutomatic))
             if s.sportAutomatic {
@@ -96,9 +100,9 @@ struct GlucoseAlarmBoard: View {
             if s.lowEnabled {
                 stepper("From \(s.lowAt) mg/dL", \.lowAt, GlucoseAlarmSettings.lowRange, 1)
                 reminder(\.lowRepeat)
+                picker("Vibration by day", \.buzzLow)
+                picker("Vibration from 10 pm to 7 am", \.buzzLowNight)
                 note("Reminders come until you confirm the alert: double-tap the strap, or \u{201C}Alert seen\u{201D} on the iPhone. Then it stays quiet, even below 65 mg/dL, until the value was back in range.")
-            } else {
-                note("Sport mode does not warn either while this is off.")
             }
         }
     }
@@ -108,6 +112,8 @@ struct GlucoseAlarmBoard: View {
         return card(icon: "arrow.up.circle.fill", title: "High glucose") {
             Toggle("High alert", isOn: setting(\.highEnabled))
             if s.highEnabled {
+                picker("Vibration by day", \.buzzHigh)
+                if s.highAtNight { picker("Vibration from 10 pm to 7 am", \.buzzHighNight) }
                 ForEach(s.highSteps) { step in
                     Divider()
                     HStack {
@@ -144,14 +150,7 @@ struct GlucoseAlarmBoard: View {
     }
 
     private var vibration: some View {
-        card(icon: "applewatch.radiowaves.left.and.right", title: "Vibration") {
-            picker("Low by day", \.buzzLow)
-            picker("Low from 10 pm to 7 am", \.buzzLowNight)
-            picker("Low during sport", \.buzzSport)
-            picker("High by day", \.buzzHigh)
-            if alarms.settings.highAtNight { picker("High from 10 pm to 7 am", \.buzzHighNight) }
-            Divider()
-            Text("Try out").font(StrandFont.headline)
+        card(icon: "applewatch.radiowaves.left.and.right", title: "Try out vibrations") {
             ForEach(StrapBuzz.allCases) { buzz in
                 HStack {
                     buzz.title
@@ -273,9 +272,9 @@ struct SportModeRow: View {
 
     private var state: Text {
         guard alarms.sportActive else { return Text("Off") }
-        guard alarms.settings.lowEnabled else { return Text("On, but the low alert is off") }
-        guard let ends = alarms.sportEnds else { return Text("Warns from \(alarms.warnLimit), until the workout ends") }
-        return Text("Warns from \(alarms.warnLimit), until about \(ends.formatted(date: .omitted, time: .shortened))")
+        let limit = alarms.settings.sportLowAt
+        guard let ends = alarms.sportEnds else { return Text("Warns from \(limit), until the workout ends") }
+        return Text("Warns from \(limit), until about \(ends.formatted(date: .omitted, time: .shortened))")
     }
 }
 
