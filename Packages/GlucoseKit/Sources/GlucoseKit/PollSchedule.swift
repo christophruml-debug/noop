@@ -38,7 +38,7 @@ public struct PollSchedule: Equatable, Sendable {
         }
     }
 
-    static func isNight(_ date: Date, calendar: Calendar) -> Bool {
+    public static func isNight(_ date: Date, calendar: Calendar) -> Bool {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
         return minute >= nightStart || minute < nightEnd

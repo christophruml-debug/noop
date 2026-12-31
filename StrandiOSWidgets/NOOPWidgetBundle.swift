@@ -14,6 +14,8 @@ struct NOOPWidgetBundle: WidgetBundle {
         HeartRateWidget()
         StressWidget()
         InsulinWidget()
+        GlucoseWidget()
+        GlucoseLiveActivity()
         LiftLiveActivity()
         SyncLiveActivity()
     }

@@ -74,6 +74,15 @@ struct GlucoseBanner: View {
                     curve(now: now, effect: effect)
                 }
                 insulinRow(now: now)
+                if alarms.openAlert != nil {
+                    Button { alarms.acknowledge() } label: {
+                        Label("Alert seen", systemImage: "checkmark").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).tint(StrandPalette.statusCritical)
+                } else if alarms.acknowledgedAlert != nil {
+                    Label("Alert seen. Quiet until the value is back in range.", systemImage: "bell.slash")
+                        .font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
+                }
                 if alarms.settings.enabled {
                     Divider()
                     SportModeRow()

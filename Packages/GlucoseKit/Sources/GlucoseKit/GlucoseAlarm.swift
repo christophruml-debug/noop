@@ -26,8 +26,13 @@ public enum GlucoseAlert: Equatable, Sendable {
     }
 }
 
-/// Turns readings into alerts. Pure and storable, so a restart neither repeats an alert nor forgets a
-/// quiet time.
+/// Which alert the person can acknowledge, or has acknowledged.
+public enum GlucosePhase: String, Codable, Sendable {
+    case low, high
+}
+
+/// Turns readings into alerts. Pure and storable, so a restart neither repeats an alert nor forgets that
+/// it was acknowledged. An acknowledged alert stays quiet until the value was back in range.
 public struct GlucoseAlarm: Codable, Equatable, Sendable {
     /// An older reading says nothing about now.
     public static let oldest: TimeInterval = 10 * 60
@@ -38,6 +43,10 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
     static let highMargin = 10
     /// After a longer gap nobody knows whether the value stayed high.
     static let longestGap: TimeInterval = 90 * 60
+    /// The same for a low value, which changes faster. An old acknowledgement must not hide a new low.
+    static let longestLowGap: TimeInterval = 30 * 60
+    /// By day values can be 15 minutes apart, and the alert has to stay acknowledgeable in between.
+    static let acknowledgeable: TimeInterval = 30 * 60
     /// Requests are about a minute apart; this keeps "every 5 minutes" from becoming 6.
     static let tolerance: TimeInterval = 30
 
@@ -45,6 +54,8 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
         var level: LowLevel
         var lastAlert: Date
         var recovered = 0
+        /// Nothing up to this level alerts any more.
+        var seen: LowLevel?
     }
 
     private struct High: Codable, Equatable, Sendable {
@@ -54,9 +65,8 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
 
     private var lastReading: Date?
     private var low: Low?
-    private var snoozedUntil: Date?
-    private var snoozedLevel = LowLevel.sport
     private var high: [UUID: High] = [:]
+    private var highSeen = false
     private var noDataReported = false
     private var lastTick: Date?
     private var watchingSince: Date?
@@ -74,10 +84,11 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
         noDataReported = false
         guard settings.enabled else {
             low = nil
-            snoozedUntil = nil
             high = [:]
+            highSeen = false
             return nil
         }
+        if let previous, reading.measuredAt.timeIntervalSince(previous) > Self.longestLowGap { low = nil }
         // Both are always updated; a low value is the more pressing one.
         let lowAlert = evaluateLow(reading.milligramsPerDeciliter, now: now, sport: sport, settings: settings)
         let highAlert = evaluateHigh(reading, previous: previous, now: now, settings: settings, calendar: calendar)
@@ -89,7 +100,6 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
     private mutating func evaluateLow(_ value: Int, now: Date, sport: Bool, settings: GlucoseAlarmSettings) -> GlucoseAlert? {
         guard settings.lowEnabled else {
             low = nil
-            snoozedUntil = nil
             return nil
         }
         let limit = settings.lowLimit(sport: sport)
@@ -97,7 +107,6 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
             guard var current = low else { return nil }
             current.recovered = value >= limit + Self.lowMargin ? current.recovered + 1 : 0
             low = current.recovered >= 2 ? nil : current
-            if low == nil { snoozedUntil = nil }
             return nil
         }
         let level: LowLevel = value < GlucoseLevel.lowBelow ? .urgent : value <= settings.lowAt ? .low : .sport
@@ -112,13 +121,14 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
         } else if level < current.level, value >= upperEdge(of: current.level, settings) + Self.lowMargin {
             // Only a clear rise counts as better, or a value swinging around the limit would alert each minute.
             current.level = level
+            // Back above the normal limit during sport: the next real low is a new one.
+            if level == .sport, current.seen != nil { current.seen = .sport }
         }
-        if let until = snoozedUntil, now >= until || level > snoozedLevel { snoozedUntil = nil }
         let pause = Double(current.level == .sport ? settings.sportRepeat : settings.lowRepeat) * 60
         let since = now.timeIntervalSince(current.lastAlert)
         // A negative time means the clock was set back.
-        let due = worse || since < 0 || since >= pause - Self.tolerance
-        guard due, snoozedUntil == nil else {
+        let due = worse || (pause > 0 && (since < 0 || since >= pause - Self.tolerance))
+        guard due, current.seen.map({ current.level > $0 }) ?? true else {
             low = current
             return nil
         }
@@ -131,17 +141,37 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
         level == .urgent ? GlucoseLevel.lowBelow : settings.lowAt
     }
 
-    /// Double tap on the strap. Returns false when there is nothing to silence.
-    public mutating func snooze(now: Date, settings: GlucoseAlarmSettings) -> Bool {
-        // Without fresh values the alert went quiet by itself; the tap then keeps its usual meaning.
-        guard settings.enabled, let low, low.recovered == 0, !isSnoozed(at: now),
-              let lastReading, now.timeIntervalSince(lastReading) <= Self.oldest else { return false }
-        snoozedUntil = now.addingTimeInterval(Double(settings.snooze) * 60)
-        snoozedLevel = low.level
+    // MARK: - Acknowledging
+
+    /// The alert that waits to be acknowledged. A high value that was never reported, as at night, is none.
+    public func open(at now: Date) -> GlucosePhase? {
+        guard isCurrent(now) else { return nil }
+        if let low, low.seen.map({ low.level > $0 }) ?? true { return .low }
+        return !highSeen && high.values.contains { $0.lastAlert != nil } ? .high : nil
+    }
+
+    /// The alert that is quiet because it was acknowledged.
+    public func acknowledged(at now: Date) -> GlucosePhase? {
+        guard isCurrent(now), open(at: now) == nil else { return nil }
+        return low?.seen != nil ? .low : highSeen ? .high : nil
+    }
+
+    /// Returns false when nothing is open.
+    public mutating func acknowledge(now: Date) -> Bool {
+        guard let phase = open(at: now) else { return false }
+        switch phase {
+        // Seeing the early warning of sport mode says nothing about a real low later on.
+        case .low:
+            let level = low?.level
+            low?.seen = level == .sport ? .sport : .urgent
+        case .high: highSeen = true
+        }
         return true
     }
 
-    public func isSnoozed(at now: Date) -> Bool { snoozedUntil.map { now < $0 } ?? false }
+    private func isCurrent(_ now: Date) -> Bool {
+        lastReading.map { now.timeIntervalSince($0) <= Self.acknowledgeable } ?? false
+    }
 
     // MARK: - High
 
@@ -149,10 +179,15 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
                                        settings: GlucoseAlarmSettings, calendar: Calendar) -> GlucoseAlert? {
         guard settings.highEnabled else {
             high = [:]
+            highSeen = false
             return nil
         }
         let value = reading.milligramsPerDeciliter
         let gap = previous.map { reading.measuredAt.timeIntervalSince($0) > Self.longestGap } ?? false
+        if gap, highSeen {
+            high = [:]
+            highSeen = false
+        }
         var due: [HighStep] = []
         for step in settings.highSteps {
             guard value >= step.above else {
@@ -171,6 +206,8 @@ public struct GlucoseAlarm: Codable, Equatable, Sendable {
             due.append(step)
         }
         high = high.filter { entry in settings.highSteps.contains { $0.id == entry.key } }
+        if high.isEmpty { highSeen = false }
+        guard !highSeen else { return nil }
         // At night nothing is marked as reported, so a value still high in the morning is reported then.
         guard settings.highAtNight || !PollSchedule.isNight(now, calendar: calendar) else { return nil }
         guard let top = due.max(by: { ($0.above, $0.after) < ($1.above, $1.after) }), let run = high[top.id] else { return nil }
