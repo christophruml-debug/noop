@@ -1,0 +1,46 @@
+{
+  "name": "NOOP CR",
+  "identifier": "com.noopapp.noop.altstore.christophruml-debug",
+  "sourceURL": "https://raw.githubusercontent.com/christophruml-debug/noop/altstore/altstore-source.json",
+  "apps": [
+    {
+      "bundleIdentifier": "com.noopapp.noop",
+      "developerName": "NoopApp",
+      "iconURL": "https://github.com/ryanbr/noop/raw/main/Strand/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512.png",
+      "tintColor": "44E2B0",
+      "category": "healthcare-fitness",
+      "name": "NOOP CR",
+      "subtitle": "Own NOOP build with glucose features.",
+      "localizedDescription": "Personal fork of NOOP. Not a medical device.",
+      "screenshotURLs": [],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.healthkit",
+          "com.apple.developer.healthkit.access",
+          "com.apple.security.application-groups"
+        ],
+        "privacy": {
+          "NSBluetoothAlwaysUsageDescription": "NOOP connects directly to your WHOOP strap over Bluetooth to read heart rate, R-R intervals, battery, and sensor data locally on your iPhone. Nothing leaves your device.",
+          "NSHealthShareUsageDescription": "NOOP reads your own Apple Health data on-device to compute recovery, strain, and sleep. Nothing leaves your device.",
+          "NSHealthUpdateUsageDescription": "NOOP writes the metrics it computes from your strap back into Apple Health, on-device and only when you allow it.",
+          "NSLocationWhenInUseUsageDescription": "NOOP records your route during an outdoor workout to show distance, pace, and a map, and keeps recording while the screen is off. The route stays on your device. Nothing leaves it.",
+          "NSMicrophoneUsageDescription": "NOOP uses the microphone to let you ask the coach a question by voice. The audio is transcribed on-device and never leaves your iPhone.",
+          "NSMotionUsageDescription": "NOOP reads your iPhone's step count for a walking or running workout to show steps in the activity summary. It stays on your device. Nothing leaves it.",
+          "NSSpeechRecognitionUsageDescription": "NOOP transcribes your question on-device so you can ask the coach out loud instead of typing. Audio never leaves your iPhone."
+        }
+      },
+      "versions": [
+        {
+          "version": "12.0.20",
+          "buildVersion": "455",
+          "date": "2026-12-31",
+          "localizedDescription": "NOOP 12.0.20",
+          "downloadURL": "https://github.com/christophruml-debug/noop/releases/download/glucose-v12.0.20/NOOP-glucose.ipa",
+          "size": 22973864,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}
