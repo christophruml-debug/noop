@@ -42,6 +42,11 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         if response.notification.request.content.categoryIdentifier == CoachBriefScheduler.notificationCategoryId {
             onCoachBriefTapped?()
         }
-        completionHandler()
+        // Fork only: "Alert seen" on a glucose alert.
+        let action = response.actionIdentifier
+        Task { @MainActor in
+            GlucoseAlarmService.shared.handle(action: action)
+            completionHandler()
+        }
     }
 }

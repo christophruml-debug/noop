@@ -56,20 +56,70 @@ final class GlucoseAlarmTests: XCTestCase {
         XCTAssertEqual(settings.lowLimit(sport: true), 110)
     }
 
-    func testSnoozeAndItsEndBelow65() {
+    func testAcknowledgedLowStaysQuietUntilBackInRange() {
         run([78])
-        XCTAssertTrue(alarm.snooze(now: time(12), settings: settings))
-        XCTAssertFalse(alarm.snooze(now: time(12), settings: settings), "already quiet")
-        XCTAssertEqual(run(Array(repeating: 75, count: 35), from: 1).keys.sorted(), [30, 35])
-        XCTAssertTrue(alarm.snooze(now: time(12, 35), settings: settings))
-        XCTAssertEqual(run([65, 64], from: 36), [37: .low(value: 64, level: .urgent)])
+        XCTAssertEqual(alarm.open(at: time(12)), .low)
+        XCTAssertTrue(alarm.acknowledge(now: time(12)))
+        XCTAssertFalse(alarm.acknowledge(now: time(12)), "already acknowledged")
+        XCTAssertEqual(alarm.acknowledged(at: time(12)), .low)
+        XCTAssertEqual(run(Array(repeating: 70, count: 60) + [60, 50, 84, 86, 80], from: 1), [:])
+        XCTAssertEqual(run([85, 86, 80], from: 66).keys.sorted(), [68])
+        XCTAssertEqual(alarm.open(at: time(13, 8)), .low)
     }
 
-    func testNothingToSnooze() {
+    func testAcknowledgedSportWarningDoesNotHideARealLow() {
+        run([95], sport: true)
+        XCTAssertTrue(alarm.acknowledge(now: time(12)))
+        XCTAssertEqual(run(Array(repeating: 90, count: 20) + [80], from: 1, sport: true).keys.sorted(), [21])
+        XCTAssertTrue(alarm.acknowledge(now: time(12, 21)))
+        XCTAssertEqual(run([60, 80, 90, 90, 80], from: 22, sport: true).keys.sorted(), [26])
+    }
+
+    func testAcknowledgementEndsWithAGap() {
+        run([78])
+        XCTAssertTrue(alarm.acknowledge(now: time(12)))
+        XCTAssertEqual(run([78], from: 30), [:])
+        XCTAssertEqual(run([78], from: 61).keys.sorted(), [61])
+        run([210], from: 100)
+        XCTAssertTrue(alarm.acknowledge(now: time(13, 40)))
+        XCTAssertEqual(run([210], from: 190), [:])
+        XCTAssertEqual(run([210], from: 281).keys.sorted(), [281])
+    }
+
+    func testLowWithoutReminders() {
+        settings.lowRepeat = 0
+        XCTAssertEqual(run(Array(repeating: 75, count: 60) + [64, 63]).keys.sorted(), [0, 60], "below 65 once more")
+    }
+
+    func testNothingToAcknowledge() {
         run([120])
-        XCTAssertFalse(alarm.snooze(now: time(12), settings: settings))
+        XCTAssertFalse(alarm.acknowledge(now: time(12)))
         run([78], from: 1)
-        XCTAssertFalse(alarm.snooze(now: time(12, 30), settings: settings), "the values stopped coming")
+        XCTAssertFalse(alarm.acknowledge(now: time(12, 32)), "the values stopped coming")
+        XCTAssertNil(feed(210, at: time(23)))
+        XCTAssertFalse(alarm.acknowledge(now: time(23)), "never reported at night")
+    }
+
+    func testAcknowledgedHighSilencesAllSteps() {
+        run([200])
+        XCTAssertTrue(alarm.acknowledge(now: time(12)))
+        XCTAssertEqual(alarm.acknowledged(at: time(12)), .high)
+        XCTAssertEqual(run(Array(repeating: 260, count: 90) + [195, 205], from: 1), [:])
+        XCTAssertEqual(run([189, 200], from: 93).keys.sorted(), [94])
+    }
+
+    // MARK: - Buzz
+
+    func testBuzzFollowsSituationAndNight() {
+        let low = GlucoseAlert.low(value: 60, level: .urgent)
+        XCTAssertEqual(settings.buzz(for: low, night: false), .double)
+        XCTAssertEqual(settings.buzz(for: low, night: true), .continuous)
+        XCTAssertEqual(settings.buzz(for: .low(value: 95, level: .sport), night: true), .double)
+        XCTAssertEqual(settings.buzz(for: .high(value: 210, above: 200, minutes: 0), night: false), .short)
+        for buzz in StrapBuzz.allCases {
+            XCTAssertEqual(buzz.steps.first?.at, 0)
+            XCTAssertLessThan(buzz.steps.last!.at, 20, "iOS grants about 30 seconds")
+        }
     }
 
     func testOldAndRepeatedReadings() {
@@ -80,7 +130,7 @@ final class GlucoseAlarmTests: XCTestCase {
 
     func testRestartKeepsTheState() throws {
         run([78])
-        XCTAssertTrue(alarm.snooze(now: time(12), settings: settings))
+        XCTAssertTrue(alarm.acknowledge(now: time(12)))
         run([210], from: 1)
         let restored = try JSONDecoder().decode(GlucoseAlarm.self, from: JSONEncoder().encode(alarm))
         XCTAssertEqual(restored, alarm)

@@ -13,12 +13,17 @@ final class GlucoseAlarmService: ObservableObject {
     private static let stateKey = "glucose.alarm.state"
     private static let sportKey = "glucose.alarm.sport"
     private static let testDelay: TimeInterval = 60
+    private static let notification = "glucose-alert"
+    private static let seenAction = "glucose-seen"
 
     @Published private(set) var settings = GlucoseAlarmSettings()
     @Published private(set) var sportActive = false
     /// Nil during a workout, which has no fixed end.
     @Published private(set) var sportEnds: Date?
     @Published private(set) var testAt: Date?
+    /// The alert waiting to be acknowledged, and the one that is quiet because it was.
+    @Published private(set) var openAlert: GlucosePhase?
+    @Published private(set) var acknowledgedAlert: GlucosePhase?
 
     /// Set by `GlucoseService`: whether the strap has to stay awake may have changed.
     var needsChanged: (() -> Void)?
@@ -29,6 +34,9 @@ final class GlucoseAlarmService: ObservableObject {
     private weak var ble: BLEManager?
     private weak var live: LiveState?
     private var workouts: AnyCancellable?
+    private var buzzing: Task<Void, Never>?
+    /// The strap may still be moving a while after the last command.
+    private var buzzEnds: Date?
 
     private init() { load() }
 
@@ -38,11 +46,13 @@ final class GlucoseAlarmService: ObservableObject {
         alarm = Self.read(Self.stateKey) ?? GlucoseAlarm()
         sport = Self.read(Self.sportKey) ?? SportMode()
         updateSport(now: Date())
+        updateAlert(now: Date())
     }
 
     func attach(ble: BLEManager, live: LiveState, workoutRunning: AnyPublisher<Bool, Never>) {
         self.ble = ble
         self.live = live
+        Self.registerSeenAction()
         var first = true
         workouts = workoutRunning.removeDuplicates().sink { [weak self] running in
             guard let self else { return }
@@ -106,6 +116,7 @@ final class GlucoseAlarmService: ObservableObject {
     func watchSport() async {
         while !Task.isCancelled {
             updateSport(now: Date())
+            updateAlert(now: Date())
             try? await Task.sleep(nanoseconds: 15_000_000_000)
         }
     }
@@ -114,6 +125,7 @@ final class GlucoseAlarmService: ObservableObject {
     func reset() {
         alarm = GlucoseAlarm()
         Self.write(alarm, Self.stateKey)
+        updateAlert(now: Date())
     }
 
     // MARK: - Events
@@ -130,6 +142,7 @@ final class GlucoseAlarmService: ObservableObject {
         if sport != before { Self.write(sport, Self.sportKey) }
         if sportActive != wasActive { needsChanged?() }
         runTestIfDue()
+        updateAlert(now: now)
         if expectsValues, let alert = alarm.tick(now: now, settings: settings) {
             Self.write(alarm, Self.stateKey)
             deliver(alert)
@@ -142,15 +155,88 @@ final class GlucoseAlarmService: ObservableObject {
         let before = alarm
         let alert = alarm.evaluate(reading, now: now, sport: sportActive, settings: settings, calendar: .current)
         if alarm != before { Self.write(alarm, Self.stateKey) }
+        updateAlert(now: now)
         if let alert { deliver(alert) }
     }
 
-    /// Double tap on the strap. Returns true when it silenced a low alert, so nothing else should happen.
-    func handleDoubleTap() -> Bool {
-        guard alarm.snooze(now: Date(), settings: settings) else { return false }
+    private func updateAlert(now: Date) {
+        let open = alarm.open(at: now), acknowledged = alarm.acknowledged(at: now)
+        if open != openAlert { openAlert = open }
+        if acknowledged != acknowledgedAlert { acknowledgedAlert = acknowledged }
+    }
+
+    /// "Alert seen": quiet until the value was back in range. Returns false when no alert is open.
+    @discardableResult
+    func acknowledge() -> Bool {
+        let now = Date()
+        guard alarm.acknowledge(now: now) else {
+            updateAlert(now: now)
+            return false
+        }
         Self.write(alarm, Self.stateKey)
-        shortBuzz()
+        updateAlert(now: now)
+        stopBuzz()
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notification])
+        GlucoseService.shared.log.append(PollLogEntry(at: now, event: .alert, detail: "seen"))
         return true
+    }
+
+    /// Double tap on the strap. Returns true when it was meant for an alert, so nothing else should happen.
+    func handleDoubleTap() -> Bool {
+        let wasBuzzing = isBuzzing
+        guard acknowledge() else {
+            // Also ends a pattern that is only being tried out.
+            if wasBuzzing { stopBuzz() }
+            return wasBuzzing
+        }
+        // The answer on the wrist; after a pattern that was cut off it needs a moment of silence first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasBuzzing ? 1.5 : 0)) { [weak self] in
+            self?.send(.pattern(id: 2, loops: 1))
+        }
+        return true
+    }
+
+    // MARK: - Buzz
+
+    private var isBuzzing: Bool { buzzEnds.map { Date() < $0 } ?? false }
+
+    /// Returns false when the strap cannot be reached.
+    func tryOut(_ buzz: StrapBuzz) -> Bool {
+        guard let live, live.connected, live.bonded else { return false }
+        play(buzz)
+        return true
+    }
+
+    private func play(_ buzz: StrapBuzz) {
+        buzzing?.cancel()
+        buzzEnds = Date().addingTimeInterval((buzz.steps.last?.at ?? 0) + 4)
+        buzzing = Task { [weak self] in
+            // Without the stream iOS could pause the app in the middle.
+            let time = BackgroundTime(name: "noop.glucose.buzz")
+            defer { time.end() }
+            var passed: TimeInterval = 0
+            for step in buzz.steps {
+                if step.at > passed { try? await Task.sleep(nanoseconds: UInt64((step.at - passed) * 1_000_000_000)) }
+                guard !Task.isCancelled else { return }
+                passed = step.at
+                self?.send(step.command)
+            }
+        }
+    }
+
+    private func stopBuzz() {
+        guard isBuzzing else { return }
+        buzzing?.cancel()
+        buzzEnds = nil
+        ble?.send(.stopHaptics, payload: [0x00])
+    }
+
+    private func send(_ command: StrapBuzz.Command) {
+        switch command {
+        case .full: ble?.buzzStrapOnce()
+        case .pattern(let id, let loops):
+            ble?.send(.runHapticsPattern, payload: [id, loops, 0, 0, 0], writeType: .withResponse)
+        }
     }
 
     // MARK: - Test
@@ -171,33 +257,35 @@ final class GlucoseAlarmService: ObservableObject {
         self.testAt = nil
         needsChanged?()
         deliver(title: String(localized: "Test alert"), body: String(localized: "This is how a low alert feels."),
-                log: "test") { self.lowBuzz() }
+                log: "test", buzz: isNight ? settings.buzzLowNight : settings.buzzLow)
     }
 
     // MARK: - Delivery
 
     private func deliver(_ alert: GlucoseAlert) {
+        let buzz = settings.buzz(for: alert, night: isNight)
         switch alert {
         case .low(let value, let level):
             let title = level == .sport ? String(localized: "\(value) mg/dL during sport") : String(localized: "\(value) mg/dL, low")
-            deliver(title: title, body: String(localized: "Double-tap the strap for \(settings.snooze) min of quiet."),
-                    log: alert.logName) { self.lowBuzz() }
+            deliver(title: title, body: String(localized: "Seen it? Double-tap the strap."), log: alert.logName,
+                    buzz: buzz, canAcknowledge: true)
         case .high(let value, let above, let minutes):
             let body = minutes > 0 ? String(localized: "At or above \(above) for \(minutes) min.")
                 : String(localized: "Reached \(above).")
-            deliver(title: String(localized: "\(value) mg/dL, high"), body: body, log: alert.logName) {
-                self.ble?.buzzStrapOnce()
-            }
+            deliver(title: String(localized: "\(value) mg/dL, high"), body: body, log: alert.logName,
+                    buzz: buzz, canAcknowledge: true)
         case .noData:
             deliver(title: String(localized: "No glucose values"),
                     body: String(localized: "Nothing new for 15 minutes. NOOP cannot warn you right now."),
-                    log: alert.logName) { self.shortBuzz() }
+                    log: alert.logName, buzz: buzz)
         }
     }
 
-    private func deliver(title: String, body: String, log: String, buzz: () -> Void) {
+    private var isNight: Bool { PollSchedule.isNight(Date(), calendar: .current) }
+
+    private func deliver(title: String, body: String, log: String, buzz: StrapBuzz, canAcknowledge: Bool = false) {
         let onWrist = live.map { $0.connected && $0.bonded && $0.worn } ?? false
-        if onWrist { buzz() }
+        if onWrist { play(buzz) }
         GlucoseService.shared.log.append(PollLogEntry(at: Date(), event: .alert, detail: "\(log), \(onWrist ? "strap" : "phone")"))
         guard settings.notify || !onWrist else { return }
         let content = UNMutableNotificationContent()
@@ -205,19 +293,23 @@ final class GlucoseAlarmService: ObservableObject {
         content.body = body
         // The strap already buzzed; a sound is only needed when it could not.
         content.sound = onWrist ? nil : .default
+        if canAcknowledge { content.categoryIdentifier = Self.notification }
         // One identifier, so the newest alert replaces the one before.
         UNUserNotificationCenter.current()
-            .add(UNNotificationRequest(identifier: "glucose-alert", content: content, trigger: nil))
+            .add(UNNotificationRequest(identifier: Self.notification, content: content, trigger: nil))
     }
 
-    /// Twice, so it can be told from a high alert without looking.
-    private func lowBuzz() {
-        ble?.buzzStrapOnce()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.ble?.buzzStrapOnce() }
+    /// The button on the notification. It works on a locked iPhone, unlike one in a Live Activity.
+    private static func registerSeenAction() {
+        let seen = UNNotificationAction(identifier: seenAction, title: String(localized: "Alert seen"), options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: notification, actions: [seen], intentIdentifiers: [], options: []),
+        ])
     }
 
-    private func shortBuzz() {
-        ble?.send(.runHapticsPattern, payload: [2, 1, 0, 0, 0], writeType: .withResponse)
+    /// Called for every answered notification of the app.
+    func handle(action: String) {
+        if action == Self.seenAction { acknowledge() }
     }
 
     static func requestAuthorization() {

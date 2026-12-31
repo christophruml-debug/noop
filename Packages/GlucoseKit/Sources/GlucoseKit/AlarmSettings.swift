@@ -33,9 +33,8 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
 
     public var lowEnabled = true
     public var lowAt = 80
+    /// Minutes between reminders until the alert is acknowledged; 0 switches them off.
     public var lowRepeat = 5
-    /// Quiet time after a double tap on the strap.
-    public var snooze = 30
 
     public var highEnabled = true
     public var highSteps = [HighStep(above: 200, after: 0, repeatEvery: 0),
@@ -43,6 +42,7 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
     public var highAtNight = false
 
     public var sportLowAt = 100
+    /// As `lowRepeat`.
     public var sportRepeat = 15
     public var sportAutomatic = true
     public var sportPulse = 120
@@ -57,7 +57,23 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
     /// Also show each alert on the iPhone. Without a strap to buzz it is shown regardless.
     public var notify = true
 
+    // Night is 22:00 to 07:00, as for `highAtNight`.
+    public var buzzLow = StrapBuzz.double
+    public var buzzLowNight = StrapBuzz.continuous
+    public var buzzSport = StrapBuzz.double
+    public var buzzHigh = StrapBuzz.short
+    public var buzzHighNight = StrapBuzz.normal
+
     public init() {}
+
+    public func buzz(for alert: GlucoseAlert, night: Bool) -> StrapBuzz {
+        switch alert {
+        case .low(_, .sport): return buzzSport
+        case .low: return night ? buzzLowNight : buzzLow
+        case .high: return night ? buzzHighNight : buzzHigh
+        case .noData: return .short
+        }
+    }
 
     /// The value at or below which the low alert starts.
     public func lowLimit(sport: Bool) -> Int { sport ? max(lowAt, sportLowAt) : lowAt }
@@ -73,7 +89,6 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
         read(.lowEnabled, &lowEnabled)
         read(.lowAt, &lowAt)
         read(.lowRepeat, &lowRepeat)
-        read(.snooze, &snooze)
         read(.highEnabled, &highEnabled)
         read(.highSteps, &highSteps)
         read(.highAtNight, &highAtNight)
@@ -86,5 +101,10 @@ public struct GlucoseAlarmSettings: Codable, Equatable, Sendable {
         read(.sportManual, &sportManual)
         read(.noDataEnabled, &noDataEnabled)
         read(.notify, &notify)
+        read(.buzzLow, &buzzLow)
+        read(.buzzLowNight, &buzzLowNight)
+        read(.buzzSport, &buzzSport)
+        read(.buzzHigh, &buzzHigh)
+        read(.buzzHighNight, &buzzHighNight)
     }
 }

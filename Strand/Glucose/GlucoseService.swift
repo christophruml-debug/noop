@@ -12,6 +12,7 @@ final class GlucoseService: ObservableObject {
 
     private static let backgroundKey = "glucose.background"
     private static let allDayKey = "glucose.allDay"
+    private static let lockScreenKey = "glucose.lockScreen"
     /// For all requests of one attempt together. iOS grants about 30 seconds in the background.
     private static let timeLimit: TimeInterval = 15
 
@@ -21,8 +22,13 @@ final class GlucoseService: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var signedInEmail: String?
     @Published private(set) var schedule: PollSchedule
+    /// Show value and curve on the Lock Screen, iPhone only.
+    @Published private(set) var lockScreen: Bool
 
     let log: PollLog
+
+    /// Set by the lock screen display: it needs the curve although nobody has the app open.
+    var showsCurve: () -> Bool = { false }
 
     private var client: LinkUpClient?
     /// The client whose request is under way. Signing out clears it, so a new account never waits for the old one.
@@ -40,6 +46,7 @@ final class GlucoseService: ObservableObject {
         let defaults = UserDefaults.standard
         schedule = PollSchedule(enabled: defaults.object(forKey: Self.backgroundKey) as? Bool ?? true,
                                 allDay: defaults.bool(forKey: Self.allDayKey))
+        lockScreen = defaults.object(forKey: Self.lockScreenKey) as? Bool ?? true
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
         log = PollLog(url: folder.appendingPathComponent("Glucose/poll-log.jsonl"))
@@ -127,6 +134,11 @@ final class GlucoseService: ObservableObject {
         ble?.reevaluateBackgroundStream()
     }
 
+    func setLockScreen(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: Self.lockScreenKey)
+        lockScreen = on
+    }
+
     func recentNights() -> [PollNight] {
         PollNight.recent(3, in: log.entries, now: Date(), calendar: .current)
     }
@@ -183,7 +195,7 @@ final class GlucoseService: ObservableObject {
         running = active
         isLoading = true
         lastAttempt = Date()
-        let assertion = BackgroundTime()
+        let assertion = BackgroundTime(name: "noop.glucose")
         defer {
             assertion.end()
             if running === active {
@@ -212,8 +224,8 @@ final class GlucoseService: ObservableObject {
             failures = 0
             history = GlucoseHistory.merge(history, [value], now: Date())
             GlucoseAlarmService.shared.evaluate(value)
-            // In the background nobody looks at the curve, so the extra request waits for the screen.
-            if cause == .screen || cause == .manual { await loadHistory(active) }
+            // In the background the values add up to a curve by themselves; only a restart leaves it empty.
+            if cause == .screen || cause == .manual || (showsCurve() && isCurveOld) { await loadHistory(active) }
         case .failure(let error):
             problem = error
             failures += 1
@@ -234,6 +246,10 @@ final class GlucoseService: ObservableObject {
         history = GlucoseHistory.merge(history, earlier, now: Date())
     }
 
+    private var isCurveOld: Bool {
+        lastHistory.map { abs(Date().timeIntervalSince($0)) > 30 * 60 } ?? true
+    }
+
     private func record(_ result: Result<GlucoseReading, LinkUpError>, _ cause: PollTrigger) {
         let now = Date()
         let battery = live?.connected == true ? live?.batteryPct.map { Int($0.rounded()) } : nil
@@ -250,12 +266,12 @@ final class GlucoseService: ObservableObject {
 
 /// Asks iOS not to suspend the app until `end()`. Does nothing on the Mac.
 @MainActor
-private final class BackgroundTime {
+final class BackgroundTime {
     #if os(iOS)
     private var id: UIBackgroundTaskIdentifier = .invalid
 
-    init() {
-        id = UIApplication.shared.beginBackgroundTask(withName: "noop.glucose") { [weak self] in
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
             // iOS calls this on the main thread and ends the app if the task stays open.
             MainActor.assumeIsolated { self?.end() }
         }
@@ -267,6 +283,7 @@ private final class BackgroundTime {
         id = .invalid
     }
     #else
+    init(name: String) {}
     func end() {}
     #endif
 }

@@ -7,6 +7,7 @@ struct GlucoseAlarmBoard: View {
     @StateObject private var alarms = GlucoseAlarmService.shared
     @StateObject private var glucose = GlucoseService.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var unreachable = false
 
     var body: some View {
         NavigationStack {
@@ -17,8 +18,12 @@ struct GlucoseAlarmBoard: View {
                         sport
                         low
                         high
+                        vibration
                         test
                     }
+                    #if os(iOS)
+                    lockScreen
+                    #endif
                     note("The buzz can fail silently, for example without a connection. Keep the alarms in the Libre app switched on and never dose by it.")
                 }
                 .padding(16)
@@ -69,7 +74,7 @@ struct GlucoseAlarmBoard: View {
             SportModeRow()
             Divider()
             stepper("Low alert already from \(s.lowLimit(sport: true)) mg/dL", \.sportLowAt, GlucoseAlarmSettings.sportLowRange, 5)
-            stepper("Repeat every \(s.sportRepeat) min", \.sportRepeat, 5...60, 5)
+            reminder(\.sportRepeat)
             note("At \(s.lowAt) mg/dL and below the normal low alert takes over.")
             Divider()
             Toggle("Recognise sport by pulse", isOn: setting(\.sportAutomatic))
@@ -90,9 +95,8 @@ struct GlucoseAlarmBoard: View {
             Toggle("Low alert", isOn: setting(\.lowEnabled))
             if s.lowEnabled {
                 stepper("From \(s.lowAt) mg/dL", \.lowAt, GlucoseAlarmSettings.lowRange, 1)
-                stepper("Repeat every \(s.lowRepeat) min", \.lowRepeat, 5...60, 5)
-                stepper("Double tap: quiet for \(s.snooze) min", \.snooze, 5...120, 5)
-                note("Two buzzes in a row. Below 65 mg/dL a quiet time ends at once.")
+                reminder(\.lowRepeat)
+                note("Reminders come until you confirm the alert: double-tap the strap, or \u{201C}Alert seen\u{201D} on the iPhone. Then it stays quiet, even below 65 mg/dL, until the value was back in range.")
             } else {
                 note("Sport mode does not warn either while this is off.")
             }
@@ -122,7 +126,7 @@ struct GlucoseAlarmBoard: View {
                         step.after == 0 ? Text("At once") : Text("After \(step.after) min above it")
                     }
                     Stepper(value: high(step, \.repeatEvery), in: HighStep.repeatRange, step: 15) {
-                        step.repeatEvery == 0 ? Text("Remind once") : Text("Repeat every \(step.repeatEvery) min")
+                        step.repeatEvery == 0 ? Text("No reminders") : Text("Repeat every \(step.repeatEvery) min")
                     }
                 }
                 Divider()
@@ -134,10 +138,46 @@ struct GlucoseAlarmBoard: View {
                     .buttonStyle(.bordered).tint(StrandPalette.accent)
                 }
                 Toggle("Also from 10 pm to 7 am", isOn: setting(\.highAtNight))
-                note("One buzz. A step can remind again once the value was more than 10 mg/dL below its limit.")
+                note("Confirming silences all steps. A step can remind again once the value was more than 10 mg/dL below its limit.")
             }
         }
     }
+
+    private var vibration: some View {
+        card(icon: "applewatch.radiowaves.left.and.right", title: "Vibration") {
+            picker("Low by day", \.buzzLow)
+            picker("Low from 10 pm to 7 am", \.buzzLowNight)
+            picker("Low during sport", \.buzzSport)
+            picker("High by day", \.buzzHigh)
+            if alarms.settings.highAtNight { picker("High from 10 pm to 7 am", \.buzzHighNight) }
+            Divider()
+            Text("Try out").font(StrandFont.headline)
+            ForEach(StrapBuzz.allCases) { buzz in
+                HStack {
+                    buzz.title
+                    Spacer()
+                    Button { unreachable = !alarms.tryOut(buzz) } label: { Image(systemName: "play.fill") }
+                        .buttonStyle(.bordered).tint(StrandPalette.accent)
+                        .accessibilityLabel(Text("Try out") + Text(verbatim: " ") + buzz.title)
+                }
+            }
+            if unreachable {
+                Text("The strap is not connected.").font(StrandFont.footnote).foregroundStyle(StrandPalette.statusWarning)
+            }
+            note("A double tap on the strap stops it. The numbered patterns are built into the strap. Some may do nothing, so only choose one you have felt.")
+        }
+    }
+
+    #if os(iOS)
+    private var lockScreen: some View {
+        card(icon: "lock.iphone", title: "Lock Screen") {
+            Toggle("Show value and curve", isOn: Binding(get: { glucose.lockScreen }, set: { glucose.setLockScreen($0) }))
+            if glucose.lockScreen {
+                note("iOS ends the display after 8 hours. Opening NOOP starts it again. To keep it without opening NOOP, create a daily automation in the Shortcuts app, for example at 7 am, 2 pm and 10 pm, with \u{201C}Run Immediately\u{201D} and the action \u{201C}Show glucose on the Lock Screen\u{201D}.")
+            }
+        }
+    }
+    #endif
 
     private var test: some View {
         card(icon: "waveform", title: "Test") {
@@ -175,6 +215,22 @@ struct GlucoseAlarmBoard: View {
     private func stepper(_ label: LocalizedStringKey, _ field: WritableKeyPath<GlucoseAlarmSettings, Int>,
                          _ range: ClosedRange<Int>, _ step: Int) -> some View {
         Stepper(value: setting(field), in: range, step: step) { Text(label) }
+    }
+
+    private func reminder(_ field: WritableKeyPath<GlucoseAlarmSettings, Int>) -> some View {
+        let minutes = alarms.settings[keyPath: field]
+        return Stepper(value: setting(field), in: 0...60, step: 5) {
+            minutes == 0 ? Text("No reminders") : Text("Repeat every \(minutes) min")
+        }
+    }
+
+    private func picker(_ label: LocalizedStringKey, _ field: WritableKeyPath<GlucoseAlarmSettings, StrapBuzz>) -> some View {
+        Picker(selection: setting(field)) {
+            ForEach(StrapBuzz.allCases) { $0.title.tag($0) }
+        } label: {
+            Text(label)
+        }
+        .pickerStyle(.menu)
     }
 
     private func setting<Value>(_ field: WritableKeyPath<GlucoseAlarmSettings, Value>) -> Binding<Value> {
@@ -220,5 +276,18 @@ struct SportModeRow: View {
         guard alarms.settings.lowEnabled else { return Text("On, but the low alert is off") }
         guard let ends = alarms.sportEnds else { return Text("Warns from \(alarms.warnLimit), until the workout ends") }
         return Text("Warns from \(alarms.warnLimit), until about \(ends.formatted(date: .omitted, time: .shortened))")
+    }
+}
+
+private extension StrapBuzz {
+    var title: Text {
+        switch self {
+        case .short: return Text("Short")
+        case .normal: return Text("Normal")
+        case .double: return Text("Twice")
+        case .pulsed: return Text("Pulsed, 12 seconds")
+        case .continuous: return Text("Continuous, 15 seconds")
+        default: return Text("Strap pattern \(tableNumber ?? 0)")
+        }
     }
 }

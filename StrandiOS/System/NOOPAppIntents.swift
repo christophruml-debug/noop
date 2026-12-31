@@ -159,6 +159,24 @@ struct EnterInsulinIntent: AppIntent {
     }
 }
 
+/// Fork only: starts the glucose display again. As a daily automation it keeps it on the Lock Screen past
+/// the eight hours iOS allows, without opening NOOP.
+struct ShowGlucoseIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Show glucose on the Lock Screen"
+    static var description = IntentDescription("Starts the glucose display again. iOS ends it after eight hours.")
+    static var openAppWhenRun = false
+
+    struct Failure: Error, CustomLocalizedStringResourceConvertible {
+        var localizedStringResource: LocalizedStringResource { "The glucose display could not start. Open NOOP once." }
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard await GlucoseLiveActivityController.shared.renewFromShortcut() else { throw Failure() }
+        return .result()
+    }
+}
+
 enum InsulinKindOption: String, AppEnum {
     case bolus, basal
 
@@ -203,6 +221,10 @@ struct NOOPShortcuts: AppShortcutsProvider {
                     phrases: ["Enter insulin in \(.applicationName)"],
                     shortTitle: "Enter insulin",
                     systemImageName: "syringe")
+        AppShortcut(intent: ShowGlucoseIntent(),
+                    phrases: ["Show my glucose with \(.applicationName)"],
+                    shortTitle: "Show glucose",
+                    systemImageName: "drop.fill")
     }
 }
 #endif
